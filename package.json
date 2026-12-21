@@ -1,0 +1,31 @@
+{
+  "name": "adulthood",
+  "version": "1.0.0",
+  "private": true,
+  "description": "adultHOOD senior citizen assistance platform monorepo",
+  "workspaces": [
+    "apps/web",
+    "apps/api",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev": "npm run build:shared && concurrently --names shared,api,web -c yellow,cyan,green \"npm run dev --workspace=packages/shared\" \"npm run dev --workspace=apps/api\" \"npm run dev --workspace=apps/web\"",
+    "dev:web": "npm run build:shared && npm run dev --workspace=apps/web",
+    "dev:api": "npm run build:shared && npm run dev --workspace=apps/api",
+    "build": "npm run build:shared && npm run build --workspace=apps/api && npm run build --workspace=apps/web",
+    "build:shared": "npm run build --workspace=packages/shared",
+    "build:web": "npm run build:shared && npm run build --workspace=apps/web",
+    "build:api": "npm run build:shared && npm run build --workspace=apps/api",
+    "start:web": "npm run start --workspace=apps/web",
+    "start:api": "npm run start --workspace=apps/api",
+    "db:seed-admin": "npm run build:shared && npm run db:seed-admin --workspace=apps/api",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=apps/api && npm run typecheck --workspace=apps/web",
+    "lint": "npm run lint --workspace=apps/web",
+    "test:unit": "npm run build:shared && npm run test:unit --workspace=apps/api",
+    "test": "npm run build:shared && npm run test --workspace=apps/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5"
+  }
+}

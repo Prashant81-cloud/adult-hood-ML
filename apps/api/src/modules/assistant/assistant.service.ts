@@ -1,0 +1,197 @@
+import {
+  GRIEVANCE_STATUS_LABELS,
+  type AssistantConfirmRequest,
+  type AssistantConfirmResponseData,
+  type AssistantGrievanceDraft,
+  type AssistantMissingField,
+  type AssistantTurnRequest,
+  type AssistantTurnResponseData,
+  type Grievance,
+  type GrievanceStatus,
+  type PublicUser,
+  type SupportedLanguage,
+} from "@adulthood/shared";
+import {
+  createGrievance,
+  getGrievanceByTrackingId,
+  listGrievances,
+} from "../grievance/grievance.service.js";
+import { runDeterministicFallback } from "./fallback.provider.js";
+import { detectLanguage } from "./language.util.js";
+import {
+  createConfiguredLlmProvider,
+  type StructuredLlmOutput,
+} from "./llm.provider.js";
+import { assertConsentPermitted } from "../privacy/privacy.service.js";
+
+const STATUS_LABELS_HI: Record<GrievanceStatus, string> = {
+  submitted: "दर्ज (Submitted)",
+  under_review: "समीक्षाधीन (Under Review)",
+  assigned: "कर्मचारी को सौंपा गया (Assigned)",
+  accepted: "स्वीकृत (Accepted)",
+  in_progress: "प्रगति पर (In Progress)",
+  resolved: "समाधान हो गया (Resolved)",
+  closed: "बंद (Closed)",
+  rejected: "अस्वीकृत / पुनः आवंटन के लिए (Rejected)",
+};
+
+function formatStatusExplanation(
+  grievance: Grievance,
+  lang: SupportedLanguage
+): string {
+  const latest =
+    grievance.statusHistory[grievance.statusHistory.length - 1] ?? null;
+
+  if (lang === "hi") {
+    const statusText = STATUS_LABELS_HI[grievance.status];
+    const assignedPart = grievance.assignedPersonnel
+      ? ` यह शिकायत ${grievance.assignedPersonnel.name} को सौंपी गई है।`
+      : "";
+    const notePart = latest ? ` अंतिम अपडेट: ${latest.note}।` : "";
+    const resPart = grievance.resolutionSummary
+      ? ` समाधान: ${grievance.resolutionSummary}`
+      : "";
+    return `शिकायत ${grievance.trackingId} ("${grievance.title}") की वर्तमान स्थिति ${statusText} है।${assignedPart}${notePart}${resPart}`;
+  }
+
+  const statusText = GRIEVANCE_STATUS_LABELS[grievance.status];
+  const assignedPart = grievance.assignedPersonnel
+    ? ` It is assigned to ${grievance.assignedPersonnel.name}.`
+    : "";
+  const notePart = latest ? ` Latest update: ${latest.note}.` : "";
+  const resPart = grievance.resolutionSummary
+    ? ` Resolution: ${grievance.resolutionSummary}`
+    : "";
+  return `Grievance ${grievance.trackingId} ("${grievance.title}") is currently ${statusText}.${assignedPart}${notePart}${resPart}`;
+}
+
+function sanitizeDraft(
+  raw: StructuredLlmOutput["draft"]
+): AssistantGrievanceDraft {
+  const draft: AssistantGrievanceDraft = {};
+  if (raw.title) draft.title = raw.title;
+  if (raw.description) draft.description = raw.description;
+  if (raw.category) draft.category = raw.category;
+  if (raw.priority) draft.priority = raw.priority;
+  if (raw.location) draft.location = raw.location;
+  return draft;
+}
+
+function computeMissing(draft: AssistantGrievanceDraft): AssistantMissingField[] {
+  const missing: AssistantMissingField[] = [];
+  if (!draft.category) missing.push("category");
+  if (!draft.description || draft.description.trim().length < 10) {
+    missing.push("description");
+  }
+  if (!draft.location || draft.location.trim().length < 2) {
+    missing.push("location");
+  }
+  if (!draft.title || draft.title.trim().length < 5) {
+    missing.push("title");
+  }
+  return missing;
+}
+
+export async function processAssistantTurn(
+  input: AssistantTurnRequest,
+  seniorUser: PublicUser
+): Promise<AssistantTurnResponseData> {
+  await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
+
+  const detectedLanguage = detectLanguage(
+    input.message,
+    input.preferredLanguage
+  );
+
+  const llmTurnInput = {
+    message: input.message,
+    detectedLanguage,
+    history: input.history ?? [],
+    draft: input.draft ?? {},
+    pendingMissingField: input.pendingMissingField,
+  };
+
+  let providerMode: "llm" | "fallback" = "fallback";
+  let structured: StructuredLlmOutput;
+
+  const provider = createConfiguredLlmProvider();
+  if (provider) {
+    try {
+      structured = await provider.extractStructuredTurn(llmTurnInput);
+      providerMode = "llm";
+    } catch {
+      structured = runDeterministicFallback(llmTurnInput);
+      providerMode = "fallback";
+    }
+  } else {
+    structured = runDeterministicFallback(llmTurnInput);
+  }
+
+  const language = structured.language;
+  const draft = sanitizeDraft(structured.draft);
+  const missingFields = computeMissing(draft);
+  const needsConfirmation =
+    structured.intent === "register_grievance" && missingFields.length === 0;
+
+  let reply = structured.reply;
+  let grievanceStatusResult: Grievance | null = null;
+
+  // Controlled backend tool execution for checking grievance status
+  if (structured.intent === "check_status") {
+    if (structured.trackingId) {
+      try {
+        grievanceStatusResult = await getGrievanceByTrackingId(
+          structured.trackingId,
+          seniorUser
+        );
+        reply = formatStatusExplanation(grievanceStatusResult, language);
+      } catch {
+        reply =
+          language === "hi"
+            ? `मुझे आपके खाते में ट्रैकिंग आईडी ${structured.trackingId} वाली कोई शिकायत नहीं मिली। कृपया आईडी दोबारा जाँचें।`
+            : `I could not find a grievance with tracking ID ${structured.trackingId} under your account. Please double-check the tracking ID.`;
+      }
+    } else {
+      const { grievances } = await listGrievances(seniorUser, {});
+      if (grievances.length > 0) {
+        grievanceStatusResult = grievances[0];
+        reply = formatStatusExplanation(grievanceStatusResult, language);
+      } else {
+        reply =
+          language === "hi"
+            ? "आपके खाते में अभी कोई शिकायत दर्ज नहीं है। यदि आप नई शिकायत दर्ज करना चाहते हैं, तो कृपया अपनी समस्या बताएँ।"
+            : "You do not have any grievances registered yet. If you would like to file one, please tell me what help you need.";
+      }
+    }
+  }
+
+  return {
+    reply,
+    language,
+    intent: structured.intent,
+    providerMode,
+    draft,
+    missingFields,
+    needsConfirmation,
+    summary: needsConfirmation ? (structured.summary ?? null) : null,
+    grievanceStatusResult,
+  };
+}
+
+export async function confirmAssistantGrievance(
+  input: AssistantConfirmRequest,
+  seniorUser: PublicUser
+): Promise<AssistantConfirmResponseData> {
+  const grievance = await createGrievance(input.draft, seniorUser);
+
+  const reply =
+    input.language === "hi"
+      ? `आपकी शिकायत सफलतापूर्वक दर्ज हो गई है। आपका ट्रैकिंग आईडी ${grievance.trackingId} है। आप इसे कभी भी ट्रैक कर सकते हैं।`
+      : `Your grievance has been registered successfully. Your tracking ID is ${grievance.trackingId}. You can use it anytime to track updates.`;
+
+  return {
+    grievance,
+    reply,
+    language: input.language,
+  };
+}

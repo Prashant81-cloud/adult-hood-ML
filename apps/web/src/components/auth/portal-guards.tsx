@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LogOut, ShieldCheck, UserCheck } from "lucide-react";
+import { IdCard, LogOut, ShieldCheck, UserCheck } from "lucide-react";
 import {
   APP_NAME,
   LANGUAGE_LABELS,
@@ -20,6 +20,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NotificationBell } from "@/components/notifications/notification-bell";
+import { FloatingVoiceAssistant } from "@/components/assistant/floating-voice-assistant";
 import {
   Card,
   CardContent,
@@ -180,6 +181,16 @@ export function PortalShell({
             <span className="hidden text-sm text-muted-foreground sm:inline">
               {user.name}
             </span>
+            {portalRole === "senior" ? (
+              <Link
+                href="/senior/identity-profile"
+                className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                <IdCard className="h-4 w-4" />
+                <span className="hidden sm:inline">Digital ID &amp; Profile</span>
+                <span className="sm:hidden">ID &amp; Profile</span>
+              </Link>
+            ) : null}
             <NotificationBell />
             <Button
               variant="outline"
@@ -289,6 +300,8 @@ export function PortalShell({
           </div>
         )}
       </main>
+
+      {portalRole === "senior" ? <FloatingVoiceAssistant /> : null}
     </div>
   );
 }

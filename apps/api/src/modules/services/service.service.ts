@@ -189,7 +189,7 @@ export async function listServiceRequests(
   const docs = await ServiceRequestModel.find(query)
     .sort({ createdAt: -1 })
     .populate(POPULATE_FIELDS);
-  return docs.map(toServiceDto);
+  return docs.filter((doc) => Boolean(mapUserSummary(doc.senior))).map(toServiceDto);
 }
 
 export async function getServiceRequestById(

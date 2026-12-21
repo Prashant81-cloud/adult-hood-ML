@@ -5,7 +5,6 @@ import Image from "next/image";
 import {
   BadgeCheck,
   CheckCircle2,
-  FileText,
   History,
   IdCard,
   QrCode,
@@ -15,19 +14,15 @@ import {
   XCircle,
 } from "lucide-react";
 import {
-  IDENTITY_DOCUMENT_REVIEW_STATUSES,
-  IDENTITY_DOCUMENT_TYPE_LABELS,
   IDENTITY_VERIFICATION_DISCLAIMER,
   IDENTITY_VERIFICATION_LABELS,
   IDENTITY_VERIFICATION_STATUSES,
   type AdminIdentitiesListData,
-  type IdentityDocumentReviewStatus,
   type IdentityVerificationStatus,
   type SeniorIdentityRecord,
   type SeniorIdentityResponseData,
 } from "@adulthood/shared";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
-import { openProtectedIdentityDocument } from "@/lib/identity-client";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,9 +68,6 @@ export function AdminIdentityWorkspace() {
     React.useState<IdentityVerificationStatus>("verified");
   const [rejectionReason, setRejectionReason] = React.useState("");
   const [adminNote, setAdminNote] = React.useState("");
-  const [docDecisions, setDocDecisions] = React.useState<
-    Record<string, IdentityDocumentReviewStatus>
-  >({});
 
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false);
   const [isBusyQr, setIsBusyQr] = React.useState(false);
@@ -145,11 +137,6 @@ export function AdminIdentityWorkspace() {
     );
     setRejectionReason(record.rejectionReason ?? "");
     setAdminNote(record.reviewNotes ?? "");
-    const nextDocs: Record<string, IdentityDocumentReviewStatus> = {};
-    for (const d of record.documents) {
-      nextDocs[d.id] = d.reviewStatus;
-    }
-    setDocDecisions(nextDocs);
   };
 
   const openIdentityDetail = async (id: string) => {
@@ -182,11 +169,6 @@ export function AdminIdentityWorkspace() {
     setIsSubmittingReview(true);
 
     try {
-      const documentReviews = selectedIdentity.documents.map((doc) => ({
-        documentId: doc.id,
-        reviewStatus: docDecisions[doc.id] ?? doc.reviewStatus,
-      }));
-
       const res = await apiFetch<SeniorIdentityResponseData>(
         `/api/identity/admin/${selectedIdentity.id}/verify`,
         {
@@ -196,7 +178,6 @@ export function AdminIdentityWorkspace() {
             reason:
               reviewStatus === "rejected" ? rejectionReason.trim() : undefined,
             note: adminNote.trim() || undefined,
-            documentReviews,
           }),
         }
       );
@@ -251,8 +232,8 @@ export function AdminIdentityWorkspace() {
             Senior Digital Identity Verification
           </h2>
           <p className="text-sm text-muted-foreground">
-            Review submitted senior citizen identities, inspect supporting
-            documents, record verification decisions, and manage QR tokens.
+            Review submitted senior citizen identities, record verification
+            decisions, and manage QR tokens.
           </p>
         </div>
 
@@ -329,8 +310,8 @@ export function AdminIdentityWorkspace() {
             <div>
               <CardTitle className="text-lg">Identity Verification Queue</CardTitle>
               <CardDescription>
-                Select an identity record to inspect documents and approve or
-                reject platform verification.
+                Select an identity record to approve or reject platform
+                verification.
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -391,8 +372,7 @@ export function AdminIdentityWorkspace() {
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {item.senior.email} &middot; Phone:{" "}
-                      {item.contactInfo.phone || "None"} &middot; Documents:{" "}
-                      {item.documents.length}
+                      {item.contactInfo.phone || "None"}
                     </p>
                   </div>
 
@@ -488,76 +468,6 @@ export function AdminIdentityWorkspace() {
                     : "Not provided"}
                 </div>
               </div>
-            </div>
-
-            {/* Supporting Documents Review */}
-            <div className="space-y-2">
-              <p className="text-sm font-semibold">
-                Supporting Documents ({selectedIdentity.documents.length})
-              </p>
-              {selectedIdentity.documents.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No supporting documents attached.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {selectedIdentity.documents.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3 text-sm"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <FileText className="h-4 w-4 text-primary" />
-                          <span className="font-medium">{doc.title}</span>
-                          <span className="text-xs text-muted-foreground">
-                            ({IDENTITY_DOCUMENT_TYPE_LABELS[doc.documentType]})
-                          </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {doc.fileName} &middot;{" "}
-                          {Math.max(1, Math.round(doc.sizeBytes / 1024))} KB
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            void openProtectedIdentityDocument(
-                              selectedIdentity.id,
-                              doc.id,
-                              doc.fileName
-                            )
-                          }
-                        >
-                          Open Document
-                        </Button>
-                        <select
-                          aria-label={`Review status for ${doc.title}`}
-                          value={docDecisions[doc.id] ?? doc.reviewStatus}
-                          onChange={(e) =>
-                            setDocDecisions((prev) => ({
-                              ...prev,
-                              [doc.id]: e.target
-                                .value as IdentityDocumentReviewStatus,
-                            }))
-                          }
-                          className={`${SELECT_CLASS} w-32`}
-                        >
-                          {IDENTITY_DOCUMENT_REVIEW_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
 
             {/* Verification Decision Form */}

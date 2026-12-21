@@ -226,7 +226,9 @@ export async function listSafetyReports(
   const docs = await SafetyReportModel.find(query)
     .sort({ createdAt: -1 })
     .populate(POPULATE_FIELDS);
-  return docs.map((doc) => toReportDto(doc, actor.role));
+  return docs
+    .filter((doc) => Boolean(mapUserSummary(doc.senior)))
+    .map((doc) => toReportDto(doc, actor.role));
 }
 
 export async function getSafetyReportById(

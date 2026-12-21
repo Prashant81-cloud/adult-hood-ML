@@ -593,7 +593,9 @@ export async function getAdminWellnessMonitoring(
   const escalationDocs = await WellnessEscalation.find()
     .sort({ createdAt: -1 })
     .populate(ESCALATION_POPULATE);
-  const escalations = escalationDocs.map(toEscalationDto);
+  const escalations = escalationDocs
+    .filter((doc) => Boolean(mapUserRef(doc.senior)))
+    .map(toEscalationDto);
 
   const seniorOverviews: AdminSeniorWellnessOverview[] = [];
   let checkedInTodayCount = 0;
@@ -798,7 +800,9 @@ export async function listPersonnelWellnessFollowUps(
     .sort({ createdAt: -1 })
     .populate(ESCALATION_POPULATE);
 
-  return docs.map(toEscalationDto);
+  return docs
+    .filter((doc) => Boolean(mapUserRef(doc.senior)))
+    .map(toEscalationDto);
 }
 
 export async function submitPersonnelWellnessFollowUp(

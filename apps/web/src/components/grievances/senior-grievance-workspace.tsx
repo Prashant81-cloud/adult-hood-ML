@@ -34,7 +34,7 @@ import {
   GrievanceStatusBadge,
 } from "./grievance-badges";
 import { GrievanceDetailCard } from "./grievance-detail-card";
-import { SeniorVoiceAssistant } from "@/components/assistant/senior-voice-assistant";
+import { ASSISTANT_GRIEVANCE_CREATED_EVENT } from "@/components/assistant/floating-voice-assistant";
 
 export function SeniorGrievanceWorkspace() {
   const [grievances, setGrievances] = React.useState<Grievance[]>([]);
@@ -112,6 +112,28 @@ export function SeniorGrievanceWorkspace() {
     };
   }, []);
 
+  React.useEffect(() => {
+    const handleAssistantCreated = (event: Event) => {
+      const created = (event as CustomEvent<Grievance>).detail;
+      if (!created?.id) return;
+      setGrievances((prev) => [
+        created,
+        ...prev.filter((item) => item.id !== created.id),
+      ]);
+      setSelectedGrievance(created);
+    };
+    window.addEventListener(
+      ASSISTANT_GRIEVANCE_CREATED_EVENT,
+      handleAssistantCreated
+    );
+    return () => {
+      window.removeEventListener(
+        ASSISTANT_GRIEVANCE_CREATED_EVENT,
+        handleAssistantCreated
+      );
+    };
+  }, []);
+
   const onCreateSubmit = async (values: CreateGrievanceFormInput) => {
     setSubmitError(null);
     setSubmitSuccess(null);
@@ -177,19 +199,6 @@ export function SeniorGrievanceWorkspace() {
 
   return (
     <div className="space-y-8">
-      <SeniorVoiceAssistant
-        onGrievanceCreated={(created) => {
-          setGrievances((prev) => [
-            created,
-            ...prev.filter((item) => item.id !== created.id),
-          ]);
-          setSelectedGrievance(created);
-        }}
-        onSelectGrievance={(grievance) => {
-          setSelectedGrievance(grievance);
-        }}
-      />
-
       <div className="grid gap-6 lg:grid-cols-12">
         <Card className="lg:col-span-5">
           <CardHeader>

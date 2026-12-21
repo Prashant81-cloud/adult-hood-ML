@@ -148,7 +148,11 @@ export async function listVolunteersForAdmin(filters: {
     .sort({ updatedAt: -1 })
     .populate(POPULATE_FIELDS);
 
-  return Promise.all(docs.map(toVolunteerProfileDto));
+  return Promise.all(
+    docs
+      .filter((doc) => Boolean(mapUserSummary(doc.user)))
+      .map(toVolunteerProfileDto)
+  );
 }
 
 export async function updateVolunteerApproval(

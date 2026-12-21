@@ -262,9 +262,11 @@ export async function listEmergencies(
     .sort({ createdAt: -1 })
     .populate(POPULATE_FIELDS);
 
+  const validDocs = docs.filter((doc) => Boolean(mapUserRef(doc.senior)));
+
   return {
-    emergencies: docs.map(toEmergencyDto),
-    total: docs.length,
+    emergencies: validDocs.map(toEmergencyDto),
+    total: validDocs.length,
   };
 }
 

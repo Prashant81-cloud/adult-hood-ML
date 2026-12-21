@@ -80,6 +80,31 @@ export function AdminHealthcareWorkspace() {
   const [statusSelections, setStatusSelections] = React.useState<
     Record<string, HealthcareRequestStatus>
   >({});
+  const [requestFilter, setRequestFilter] = React.useState<
+    "active" | "completed" | "cancelled" | "rejected" | "all"
+  >("active");
+
+  const closedStatuses = React.useMemo(
+    () => new Set<HealthcareRequestStatus>(["completed", "cancelled", "rejected"]),
+    []
+  );
+  const activeRequestsCount = requests.filter(
+    (r) => !closedStatuses.has(r.status)
+  ).length;
+  const completedRequestsCount = requests.filter(
+    (r) => r.status === "completed"
+  ).length;
+  const cancelledRequestsCount = requests.filter(
+    (r) => r.status === "cancelled"
+  ).length;
+  const rejectedRequestsCount = requests.filter(
+    (r) => r.status === "rejected"
+  ).length;
+  const filteredRequests = requests.filter((r) => {
+    if (requestFilter === "all") return true;
+    if (requestFilter === "active") return !closedStatuses.has(r.status);
+    return r.status === requestFilter;
+  });
 
   const reload = React.useCallback(async () => {
     setIsLoading(true);
@@ -549,18 +574,51 @@ export function AdminHealthcareWorkspace() {
       {/* Requests Management */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">
-            Healthcare &amp; Medicine Requests ({requests.length})
-          </CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="text-lg">
+              Healthcare &amp; Medicine Requests ({filteredRequests.length})
+            </CardTitle>
+            <select
+              aria-label="Filter healthcare requests by status"
+              className={`${SELECT_CLASS} w-52`}
+              value={requestFilter}
+              onChange={(e) =>
+                setRequestFilter(
+                  e.target.value as
+                    | "active"
+                    | "completed"
+                    | "cancelled"
+                    | "rejected"
+                    | "all"
+                )
+              }
+            >
+              <option value="active">Active ({activeRequestsCount})</option>
+              <option value="completed">
+                Completed ({completedRequestsCount})
+              </option>
+              <option value="cancelled">
+                Cancelled ({cancelledRequestsCount})
+              </option>
+              <option value="rejected">
+                Rejected ({rejectedRequestsCount})
+              </option>
+              <option value="all">All Requests ({requests.length})</option>
+            </select>
+          </div>
         </CardHeader>
         <CardContent>
-          {requests.length === 0 ? (
+          {filteredRequests.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No healthcare or medicine assistance requests yet.
+              {requests.length === 0
+                ? "No healthcare or medicine assistance requests yet."
+                : `No ${requestFilter === "all" ? "" : `${requestFilter} `}healthcare or medicine assistance requests.`}
             </p>
           ) : (
             <div className="space-y-3">
-              {requests.map((req) => (
+              {filteredRequests.map((req) => {
+                const isClosed = closedStatuses.has(req.status);
+                return (
                 <div
                   key={req.id}
                   className="space-y-3 rounded-lg border border-border p-3 text-sm"
@@ -605,6 +663,12 @@ export function AdminHealthcareWorkspace() {
                     </div>
                   )}
 
+                  {isClosed ? (
+                    <p className="text-xs text-muted-foreground">
+                      This request is {HEALTHCARE_REQUEST_STATUS_LABELS[req.status].toLowerCase()}. No further assignment or status updates are available.
+                    </p>
+                  ) : (
+                    <>
                   <div className="grid gap-2 md:grid-cols-3">
                     <select
                       className={SELECT_CLASS}
@@ -683,8 +747,11 @@ export function AdminHealthcareWorkspace() {
                       Update Status
                     </Button>
                   </div>
+                    </>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>

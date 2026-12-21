@@ -520,7 +520,11 @@ export async function listHealthcareRequests(
     .populate(REQUEST_POPULATE)
     .sort({ updatedAt: -1 });
 
-  const requests = await Promise.all(docs.map(toRequestDto));
+  const requests = await Promise.all(
+    docs
+      .filter((doc) => Boolean(mapUserSummary(doc.senior)))
+      .map(toRequestDto)
+  );
   return { requests };
 }
 

@@ -743,7 +743,9 @@ export async function listWelfareRequests(
   ]);
 
   const requests = await Promise.all(
-    docs.map((doc) => toRequestDto(doc, actor.role))
+    docs
+      .filter((doc) => Boolean(mapUserSummary(doc.senior)))
+      .map((doc) => toRequestDto(doc, actor.role))
   );
 
   return { requests, ...(statistics ? { statistics } : {}) };

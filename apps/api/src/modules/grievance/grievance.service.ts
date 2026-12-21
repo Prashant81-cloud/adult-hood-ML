@@ -254,9 +254,11 @@ export async function listGrievances(
     .sort({ createdAt: -1 })
     .populate(POPULATE_FIELDS);
 
+  const validDocs = docs.filter((doc) => Boolean(mapUserRef(doc.senior)));
+
   return {
-    grievances: docs.map(toGrievanceDto),
-    total: docs.length,
+    grievances: validDocs.map(toGrievanceDto),
+    total: validDocs.length,
   };
 }
 

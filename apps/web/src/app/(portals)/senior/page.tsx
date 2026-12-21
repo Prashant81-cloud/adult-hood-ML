@@ -1,8 +1,6 @@
 import { RolePortalPage } from "@/components/auth/role-portal-page";
-import { SeniorIdentityWorkspace } from "@/components/identity/senior-identity-workspace";
 import { SeniorWelfareWorkspace } from "@/components/welfare/senior-welfare-workspace";
 import { SeniorHealthcareWorkspace } from "@/components/healthcare/senior-healthcare-workspace";
-import { SeniorPrivacyWorkspace } from "@/components/privacy/senior-privacy-workspace";
 import { SeniorSafetyReportsWorkspace } from "@/components/community/senior-safety-reports-workspace";
 import { SeniorServicesWorkspace } from "@/components/community/senior-services-workspace";
 import { SeniorEmergencyWorkspace } from "@/components/emergency/senior-emergency-workspace";
@@ -17,15 +15,13 @@ export default function SeniorPortalPage() {
       subtitle="Daily wellness, emergency SOS, AI voice support, assistance services, confidential safety reporting, and grievances."
     >
       <div className="space-y-10">
-        <SeniorIdentityWorkspace />
+        <SeniorEmergencyWorkspace />
         <SeniorWelfareWorkspace />
         <SeniorHealthcareWorkspace />
         <SeniorWellnessWorkspace />
-        <SeniorEmergencyWorkspace />
         <SeniorServicesWorkspace />
         <SeniorGrievanceWorkspace />
         <SeniorSafetyReportsWorkspace />
-        <SeniorPrivacyWorkspace />
       </div>
     </RolePortalPage>
   );

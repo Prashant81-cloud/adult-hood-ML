@@ -12,6 +12,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../assistant/voice_navigation_controller.dart';
 
 class EmergencyScreen extends ConsumerStatefulWidget {
   const EmergencyScreen({super.key, this.embedded = false});
@@ -206,7 +207,23 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
     }
   }
 
+  void _handleVoiceCommand(VoiceUiCommand cmd) {
+    if (cmd.form != VoiceFormId.emergency) return;
+    if (cmd.type == VoiceCommandType.openEmergencyConfirm) {
+      if (!_showConfirmPanel) {
+        _openSosConfirmation();
+      }
+    } else if (cmd.type == VoiceCommandType.fillField &&
+        cmd.field == 'emergencyType') {
+      final val = cmd.value?.toString() ?? '';
+      if (AppConstants.emergencyTypeLabels.containsKey(val)) {
+        setState(() => _emergencyType = val);
+      }
+    }
+  }
+
   Widget _buildContent() {
+    final navState = ref.watch(voiceNavigationProvider);
     final activeAlert = _emergencies.cast<Map<String, dynamic>?>().firstWhere(
           (e) => AppConstants.emergencyActiveStatuses.contains(e?['status']),
           orElse: () => null,
@@ -230,34 +247,40 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
           MessageBanner.success(_success!),
           const SizedBox(height: 10),
         ],
-        Card(
-          color: AppColors.destructiveSoft.withValues(alpha: 0.45),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: AppColors.destructive.withValues(alpha: 0.35)),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: const LinearGradient(
+              colors: [Color(0xFFFFF1ED), Color(0xFFFFFFFF)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            border: Border.all(
+              color: AppColors.destructive.withValues(alpha: 0.25),
+            ),
+            boxShadow: AppColors.softCardShadow,
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!_showConfirmPanel) ...[
-                  ElevatedButton.icon(
-                    onPressed: _openSosConfirmation,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.destructive,
-                      minimumSize: const Size(double.infinity, 62),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    icon: const Icon(Icons.sos_rounded, size: 28),
-                    label: const Text(
-                      'Trigger Emergency SOS',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!_showConfirmPanel) ...[
+                ElevatedButton.icon(
+                  onPressed: _openSosConfirmation,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.destructive,
+                    minimumSize: const Size(double.infinity, 58),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                ] else ...[
+                  icon: const Icon(Icons.sos_rounded, size: 26),
+                  label: const Text(
+                    'Trigger Emergency SOS',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ] else ...[
                   const Text(
                     'Step 2: Confirm SOS Alert',
                     style: TextStyle(
@@ -268,6 +291,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+                    key: ValueKey('sos-type-$_emergencyType'),
                     initialValue: _emergencyType,
                     decoration: const InputDecoration(
                       labelText: 'Emergency Type',
@@ -331,17 +355,23 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  ElevatedButton.icon(
-                    onPressed: _isTriggering ? null : _sendSosAlert,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.destructive,
-                      minimumSize: const Size(double.infinity, 54),
-                    ),
-                    icon: const Icon(Icons.send_rounded),
-                    label: Text(
-                      _isTriggering
-                          ? 'Sending SOS...'
-                          : 'Confirm & Send SOS Alert',
+                  VoiceHighlightBox(
+                    active: navState.isSubmitHighlighted(VoiceFormId.emergency),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _isTriggering ? null : _sendSosAlert,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.destructive,
+                          minimumSize: const Size(double.infinity, 54),
+                        ),
+                        icon: const Icon(Icons.send_rounded),
+                        label: Text(
+                          _isTriggering
+                              ? 'Sending SOS...'
+                              : 'Confirm & Send SOS Alert',
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -351,9 +381,8 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                         : () => setState(() => _showConfirmPanel = false),
                     child: const Text('Cancel'),
                   ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
         if (activeAlert != null) ...[
@@ -437,6 +466,12 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
+      final cmd = next.lastCommand;
+      if (cmd != null && cmd.seq != prev?.lastCommand?.seq) {
+        _handleVoiceCommand(cmd);
+      }
+    });
     if (widget.embedded) return _buildContent();
     return RefreshIndicator(
       onRefresh: _loadEmergencies,

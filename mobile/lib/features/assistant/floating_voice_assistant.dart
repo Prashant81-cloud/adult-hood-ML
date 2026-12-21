@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/network/api_client.dart';
@@ -9,6 +14,8 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/auth_controller.dart';
 import '../grievances/grievances_screen.dart';
+import 'voice_flow_engine.dart';
+import 'voice_navigation_controller.dart';
 
 class _ChatMessage {
   _ChatMessage({
@@ -36,69 +43,108 @@ class FloatingVoiceAssistant extends ConsumerStatefulWidget {
 
 class _FloatingVoiceAssistantState
     extends ConsumerState<FloatingVoiceAssistant> {
-  final stt.SpeechToText _speech = stt.SpeechToText();
+  final AudioRecorder _audioRecorder = AudioRecorder();
   final FlutterTts _tts = FlutterTts();
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
 
   bool _isOpen = false;
-  bool _speechReady = false;
   bool _isListening = false;
+  bool _isTranscribing = false;
   bool _voiceEnabled = true;
   bool _isProcessing = false;
   bool _isConfirming = false;
   bool _abortedManually = false;
+  bool _autoListenNext = false;
 
   late String _language;
-  String _interimText = '';
   String? _error;
+  String? _currentRecordingPath;
+  DateTime? _recordingStartedAt;
+  Timer? _maxRecordTimer;
 
+  VoiceFlowSession _flowSession = const VoiceFlowSession();
   late List<_ChatMessage> _messages;
   Map<String, dynamic> _draft = {};
   String? _pendingMissingField;
   bool _needsConfirmation = false;
   String? _confirmationSummary;
 
+  StreamSubscription<VoiceSubmissionResult>? _resultSub;
+
   @override
   void initState() {
     super.initState();
     final pref = ref.read(authControllerProvider).user?.preferredLanguage;
     _language = pref == 'hi' ? 'hi' : 'en';
+    _flowSession = VoiceFlowSession(language: _language);
     _messages = [_welcomeMessage(_language)];
     _initAudio();
+
+    _resultSub =
+        ref.read(voiceNavigationProvider.notifier).submissionResults.listen(
+      (result) {
+        if (!mounted) return;
+        setState(() {
+          _messages = [
+            ..._messages,
+            _ChatMessage(
+              id: 'res-${DateTime.now().millisecondsSinceEpoch}',
+              role: 'assistant',
+              text: result.message,
+              language: _language,
+            ),
+          ];
+        });
+        _scrollToBottom();
+        _speak(result.message, _language, listenAfter: false);
+      },
+    );
   }
 
   Future<void> _initAudio() async {
     try {
       await _tts.setSpeechRate(0.47);
-      final available = await _speech.initialize(
-        onStatus: (status) {
-          if (!mounted) return;
-          if (status == 'done' || status == 'notListening') {
-            setState(() => _isListening = false);
-          }
-        },
-        onError: (_) {
-          if (!mounted) return;
-          setState(() {
-            _isListening = false;
-            if (!_abortedManually) {
-              _error = _language == 'hi'
-                  ? 'माइक में समस्या आई। दोबारा बोलें या नीचे लिखें।'
-                  : 'Microphone error. Try again or type below.';
+      _tts.setCompletionHandler(() {
+        if (!mounted || !_isOpen || _abortedManually) return;
+        if (_autoListenNext) {
+          _autoListenNext = false;
+          Future.delayed(const Duration(milliseconds: 350), () {
+            if (mounted &&
+                _isOpen &&
+                !_isListening &&
+                !_isTranscribing &&
+                !_isProcessing) {
+              _startListening();
             }
           });
-        },
-      );
-      if (mounted) setState(() => _speechReady = available);
+        }
+      });
     } catch (_) {
-      if (mounted) setState(() => _speechReady = false);
+      // TTS initialization errors are non-fatal; text responses stay visible.
     }
+  }
+
+  Future<void> _deleteTempFile(String? path) async {
+    if (path == null || path.isEmpty) return;
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
-    _speech.cancel();
+    _resultSub?.cancel();
+    _maxRecordTimer?.cancel();
+    final leftover = _currentRecordingPath;
+    _currentRecordingPath = null;
+    if (leftover != null) {
+      unawaited(_deleteTempFile(leftover));
+    }
+    unawaited(_audioRecorder.dispose());
     _tts.stop();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
@@ -111,8 +157,8 @@ class _FloatingVoiceAssistantState
       role: 'assistant',
       language: lang,
       text: lang == 'hi'
-          ? 'नमस्ते! मैं आपका adultHOOD वॉइस सहायक हूँ। बोलकर या लिखकर शिकायत दर्ज करें या स्थिति पूछें।'
-          : 'Hello! I am your adultHOOD Voice Assistant. Speak or type to file a grievance or check tracking status.',
+          ? 'नमस्ते! बोलें जैसे "पेंशन की समस्या की शिकायत करनी है", "दवाई चाहिए", या "वेलनेस चेक-इन" — मैं खुद सही पेज खोलकर फ़ॉर्म भरूँगा।'
+          : 'Hello! Try saying "I want to report a problem for my pension", "I need medicine delivery", or "daily check-in" — I will navigate, fill the form live, and ask before submitting.',
     );
   }
 
@@ -128,80 +174,239 @@ class _FloatingVoiceAssistantState
     });
   }
 
-  Future<void> _speak(String text, String lang) async {
-    if (!_voiceEnabled) return;
+  Future<void> _speak(
+    String text,
+    String lang, {
+    required bool listenAfter,
+  }) async {
+    _autoListenNext = listenAfter;
+    if (!_voiceEnabled) {
+      if (listenAfter && _isOpen) {
+        _autoListenNext = false;
+        Future.delayed(const Duration(milliseconds: 450), () {
+          if (mounted &&
+              _isOpen &&
+              !_isListening &&
+              !_isTranscribing &&
+              !_isProcessing) {
+            _startListening();
+          }
+        });
+      }
+      return;
+    }
     try {
       await _tts.stop();
       await _tts.setLanguage(lang == 'hi' ? 'hi-IN' : 'en-IN');
       await _tts.speak(text);
-    } catch (_) {}
+    } catch (_) {
+      _autoListenNext = false;
+    }
   }
 
   Future<void> _stopAudio() async {
     _abortedManually = true;
+    _autoListenNext = false;
+    _maxRecordTimer?.cancel();
+    _maxRecordTimer = null;
     try {
-      await _speech.cancel();
+      if (_isListening) {
+        final stoppedPath = await _audioRecorder.stop();
+        await _deleteTempFile(stoppedPath ?? _currentRecordingPath);
+        _currentRecordingPath = null;
+      }
       await _tts.stop();
     } catch (_) {}
     if (mounted) {
       setState(() {
         _isListening = false;
-        _interimText = '';
+        _isTranscribing = false;
       });
     }
   }
 
   Future<void> _closeWidget() async {
     await _stopAudio();
+    ref.read(voiceNavigationProvider.notifier).clearHighlights();
     if (mounted) setState(() => _isOpen = false);
   }
 
   Future<void> _startListening() async {
+    if (_isListening || _isTranscribing || _isProcessing) return;
+
     setState(() {
       _error = null;
-      _interimText = '';
     });
     _abortedManually = false;
+    _autoListenNext = false;
     await _tts.stop();
 
-    if (!_speechReady) {
-      final ok = await _speech.initialize();
-      if (!mounted) return;
-      _speechReady = ok;
-      if (!ok) {
+    try {
+      final hasPerm = await _audioRecorder.hasPermission();
+      if (!mounted || _abortedManually) return;
+      if (!hasPerm) {
         setState(() {
           _error = _language == 'hi'
-              ? 'इस फ़ोन में वॉइस पहचान उपलब्ध नहीं है। कृपया टाइप करें।'
-              : 'Speech recognition unavailable. Please type your message below.';
+              ? 'माइक की अनुमति नहीं मिली। कृपया सेटिंग्स में अनुमति दें या नीचे लिखें।'
+              : 'Microphone permission denied. Please allow mic access or type below.';
         });
         return;
       }
-    }
 
-    try {
-      setState(() => _isListening = true);
-      await _speech.listen(
-        listenOptions: stt.SpeechListenOptions(
-          localeId: _language == 'hi' ? 'hi_IN' : 'en_IN',
-          partialResults: true,
-          listenMode: stt.ListenMode.dictation,
+      final tempDir = await getTemporaryDirectory();
+      final path =
+          '${tempDir.path}/adulthood_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      _currentRecordingPath = path;
+      _recordingStartedAt = DateTime.now();
+
+      await _audioRecorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          sampleRate: 16000,
+          numChannels: 1,
+          bitRate: 32000,
         ),
-        onResult: (result) {
-          if (!mounted || _abortedManually) return;
-          setState(() => _interimText = result.recognizedWords);
-          if (result.finalResult &&
-              result.recognizedWords.trim().isNotEmpty) {
-            setState(() => _isListening = false);
-            _sendMessage(result.recognizedWords);
-          }
-        },
+        path: path,
       );
+
+      if (!mounted || _abortedManually) {
+        final stopped = await _audioRecorder.stop();
+        await _deleteTempFile(stopped ?? path);
+        _currentRecordingPath = null;
+        return;
+      }
+
+      setState(() => _isListening = true);
+      _maxRecordTimer?.cancel();
+      _maxRecordTimer = Timer(const Duration(seconds: 25), () {
+        if (mounted && _isListening) {
+          unawaited(_stopListeningAndTranscribe());
+        }
+      });
     } catch (_) {
+      await _deleteTempFile(_currentRecordingPath);
+      _currentRecordingPath = null;
       if (!mounted) return;
       setState(() {
         _isListening = false;
-        _error = 'Could not start microphone. Please type below.';
+        _error = _language == 'hi'
+            ? 'माइक्रोफ़ोन शुरू नहीं हो सका। कृपया नीचे लिखें।'
+            : 'Could not start microphone. Please type below.';
       });
+    }
+  }
+
+  Future<void> _stopListeningAndTranscribe() async {
+    _maxRecordTimer?.cancel();
+    _maxRecordTimer = null;
+    if (!_isListening) return;
+
+    final elapsedMs = _recordingStartedAt != null
+        ? DateTime.now().difference(_recordingStartedAt!).inMilliseconds
+        : 1000;
+    _recordingStartedAt = null;
+
+    setState(() {
+      _isListening = false;
+      _isTranscribing = true;
+      _error = null;
+    });
+
+    String? path;
+    try {
+      final stoppedPath = await _audioRecorder.stop();
+      path = stoppedPath ?? _currentRecordingPath;
+      _currentRecordingPath = null;
+
+      if (_abortedManually || path == null) {
+        if (mounted) setState(() => _isTranscribing = false);
+        return;
+      }
+
+      final file = File(path);
+      if (elapsedMs < 350 || !await file.exists()) {
+        if (mounted) {
+          setState(() {
+            _isTranscribing = false;
+            _error = _language == 'hi'
+                ? 'आवाज़ बहुत छोटी थी। माइक दबाएँ, बोलें, फिर रोकने के लिए दबाएँ।'
+                : 'Recording was too short. Tap mic, speak clearly, then tap stop.';
+          });
+        }
+        return;
+      }
+
+      final bytes = await file.readAsBytes();
+      if (bytes.length < 512) {
+        if (mounted) {
+          setState(() {
+            _isTranscribing = false;
+            _error = _language == 'hi'
+                ? 'कोई आवाज़ रिकॉर्ड नहीं हुई। कृपया दोबारा प्रयास करें।'
+                : 'No audio captured. Please tap the mic and try again.';
+          });
+        }
+        return;
+      }
+
+      final audioBase64 = base64Encode(bytes);
+      if (audioBase64.length > 4900000) {
+        if (mounted) {
+          setState(() {
+            _isTranscribing = false;
+            _error = _language == 'hi'
+                ? 'रिकॉर्डिंग बहुत लंबी हो गई। कृपया थोड़ा छोटा बोलें।'
+                : 'Recording was too long. Please speak a shorter message.';
+          });
+        }
+        return;
+      }
+
+      final data = await ref.read(apiClientProvider).post(
+        '/api/assistant/transcribe',
+        data: {
+          'audioBase64': audioBase64,
+          'mimeType': 'audio/m4a',
+          'preferredLanguage': _language,
+        },
+      );
+
+      final transcript = (data['transcript']?.toString() ?? '').trim();
+      final detectedLang = data['language']?.toString() == 'hi' ? 'hi' : 'en';
+
+      if (!mounted || _abortedManually) return;
+
+      if (transcript.isEmpty) {
+        setState(() {
+          _isTranscribing = false;
+          _error = _language == 'hi'
+              ? 'आवाज़ स्पष्ट नहीं सुनाई दी। दोबारा बोलें या नीचे लिखें।'
+              : 'Could not catch any speech. Please try again or type below.';
+        });
+        return;
+      }
+
+      setState(() {
+        _language = detectedLang;
+        _isTranscribing = false;
+      });
+      await _sendMessage(transcript);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isTranscribing = false;
+        _error = e.detailedMessage;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isTranscribing = false;
+        _error = _language == 'hi'
+            ? 'आवाज़ समझने में समस्या आई। दोबारा बोलें या नीचे लिखें।'
+            : 'Could not transcribe audio. Please try again or type below.';
+      });
+    } finally {
+      await _deleteTempFile(path);
     }
   }
 
@@ -220,6 +425,51 @@ class _FloatingVoiceAssistantState
     }
   }
 
+  void _dispatchActions(List<VoiceEngineAction> actions) {
+    final nav = ref.read(voiceNavigationProvider.notifier);
+    for (final action in actions) {
+      switch (action.kind) {
+        case VoiceActionKind.navigate:
+          nav.navigateTo(
+            mainTab: action.mainTab,
+            healthSubTab: action.healthSubTab,
+            helpSubTab: action.helpSubTab,
+            route: action.route,
+            highlightForm: action.form,
+          );
+          break;
+        case VoiceActionKind.fillField:
+          if (action.form != null &&
+              action.field != null &&
+              action.value != null) {
+            nav.fillField(action.form!, action.field!, action.value!);
+          }
+          break;
+        case VoiceActionKind.focusField:
+          if (action.form != null && action.field != null) {
+            nav.focusField(action.form!, action.field!);
+          }
+          break;
+        case VoiceActionKind.highlightSubmit:
+          if (action.form != null) {
+            nav.highlightSubmit(action.form!);
+          }
+          break;
+        case VoiceActionKind.submitForm:
+          if (action.form != null) {
+            nav.submitForm(action.form!);
+          }
+          break;
+        case VoiceActionKind.openEmergencyConfirm:
+          nav.openEmergencyConfirm();
+          break;
+        case VoiceActionKind.searchWelfare:
+          nav.searchWelfare(action.value?.toString() ?? '');
+          break;
+      }
+    }
+  }
+
   Future<void> _sendMessage(String raw) async {
     final text = raw.trim();
     if (text.isEmpty || _isProcessing) return;
@@ -227,8 +477,6 @@ class _FloatingVoiceAssistantState
     _inputCtrl.clear();
     setState(() {
       _error = null;
-      _interimText = '';
-      _isProcessing = true;
       _messages = [
         ..._messages,
         _ChatMessage(
@@ -240,6 +488,69 @@ class _FloatingVoiceAssistantState
       ];
     });
     _scrollToBottom();
+
+    // 1. Run local zero-key bilingual VoiceFlowEngine FIRST (navigation + live fill)
+    final engineResult = VoiceFlowEngine.processTurn(
+      rawInput: text,
+      session: _flowSession,
+    );
+
+    if (engineResult.handled) {
+      setState(() {
+        _language = engineResult.language;
+        _flowSession = engineResult.session;
+        _messages = [
+          ..._messages,
+          _ChatMessage(
+            id: 'a-${DateTime.now().millisecondsSinceEpoch}',
+            role: 'assistant',
+            text: engineResult.reply,
+            language: engineResult.language,
+          ),
+        ];
+      });
+      _scrollToBottom();
+
+      // Slight delay on multi-action flows after navigation so mounted tab catches commands
+      final hasNav =
+          engineResult.actions.any((a) => a.kind == VoiceActionKind.navigate);
+      if (hasNav) {
+        final navActions = engineResult.actions
+            .where((a) => a.kind == VoiceActionKind.navigate)
+            .toList();
+        final followUpActions = engineResult.actions
+            .where((a) => a.kind != VoiceActionKind.navigate)
+            .toList();
+        _dispatchActions(navActions);
+        if (followUpActions.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            Future.delayed(const Duration(milliseconds: 180), () {
+              if (mounted) _dispatchActions(followUpActions);
+            });
+          });
+        }
+      } else {
+        _dispatchActions(engineResult.actions);
+      }
+
+      if (engineResult.shouldClose) {
+        await _speak(engineResult.reply, engineResult.language,
+            listenAfter: false);
+        await Future.delayed(const Duration(milliseconds: 600));
+        if (mounted) await _closeWidget();
+        return;
+      }
+
+      await _speak(
+        engineResult.reply,
+        engineResult.language,
+        listenAfter: engineResult.keepListening,
+      );
+      return;
+    }
+
+    // 2. Fallback to existing backend assistant (status lookups, general queries)
+    setState(() => _isProcessing = true);
 
     final history = _messages
         .take(_messages.length - 1)
@@ -292,7 +603,7 @@ class _FloatingVoiceAssistantState
         ];
       });
       _scrollToBottom();
-      await _speak(reply, replyLang);
+      await _speak(reply, replyLang, listenAfter: false);
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.detailedMessage);
@@ -343,7 +654,7 @@ class _FloatingVoiceAssistantState
       });
       ref.read(grievanceRefreshTickProvider.notifier).bump();
       _scrollToBottom();
-      await _speak(reply, lang);
+      await _speak(reply, lang, listenAfter: false);
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.detailedMessage);
@@ -374,7 +685,9 @@ class _FloatingVoiceAssistantState
 
   void _resetChat() {
     _stopAudio();
+    ref.read(voiceNavigationProvider.notifier).clearHighlights();
     setState(() {
+      _flowSession = VoiceFlowSession(language: _language);
       _draft = {};
       _pendingMissingField = null;
       _needsConfirmation = false;
@@ -388,14 +701,14 @@ class _FloatingVoiceAssistantState
   Widget build(BuildContext context) {
     final quickPrompts = _language == 'hi'
         ? const [
-            'आप क्या मदद कर सकते हैं?',
-            'सेक्टर 14 में दवाई डिलीवरी चाहिए',
-            'मेरी शिकायत की स्थिति बताओ',
+            'मुझे पेंशन की समस्या की शिकायत करनी है',
+            'मुझे दवाई डिलीवरी चाहिए',
+            'डेली वेलनेस चेक-इन',
           ]
         : const [
-            'What help can you give?',
-            'Medicine delivery in Sector 14',
-            'Check my latest grievance status',
+            'Report a problem for my pension',
+            'I need medicine delivery',
+            'Daily wellness check-in',
           ];
 
     return Column(
@@ -407,7 +720,7 @@ class _FloatingVoiceAssistantState
             width: MediaQuery.of(context).size.width * 0.9,
             constraints: BoxConstraints(
               maxWidth: 390,
-              maxHeight: MediaQuery.of(context).size.height * 0.62,
+              maxHeight: MediaQuery.of(context).size.height * 0.52,
             ),
             margin: const EdgeInsets.only(bottom: 12),
             decoration: BoxDecoration(
@@ -444,7 +757,7 @@ class _FloatingVoiceAssistantState
                             Text(
                               _language == 'hi'
                                   ? 'AI वॉइस सहायक'
-                                  : 'AI Voice Assistant',
+                                  : 'Voice Navigator',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w700,
@@ -456,9 +769,17 @@ class _FloatingVoiceAssistantState
                                   ? (_language == 'hi'
                                       ? 'सुन रहा हूँ...'
                                       : 'Listening...')
-                                  : (_isProcessing
-                                      ? 'Thinking...'
-                                      : 'EN / हिन्दी'),
+                                  : _isTranscribing
+                                      ? (_language == 'hi'
+                                          ? 'आवाज़ समझ रहा हूँ...'
+                                          : 'Transcribing...')
+                                      : _flowSession.isInFlow
+                                          ? (_flowSession.awaitingConfirmation
+                                              ? 'Say "Yes" to submit'
+                                              : 'Filling ${_flowSession.expectedField ?? "form"}...')
+                                          : (_isProcessing
+                                              ? 'Thinking...'
+                                              : 'EN / हिन्दी'),
                               style: const TextStyle(
                                 color: Colors.white70,
                                 fontSize: 11,
@@ -468,9 +789,11 @@ class _FloatingVoiceAssistantState
                         ),
                       ),
                       TextButton(
-                        onPressed: () => setState(
-                          () => _language = _language == 'en' ? 'hi' : 'en',
-                        ),
+                        onPressed: () => setState(() {
+                          _language = _language == 'en' ? 'hi' : 'en';
+                          _flowSession =
+                              _flowSession.copyWith(language: _language);
+                        }),
                         style: TextButton.styleFrom(
                           foregroundColor: Colors.white,
                           minimumSize: const Size(0, 32),
@@ -561,9 +884,15 @@ class _FloatingVoiceAssistantState
                                 if (!isUser) ...[
                                   const SizedBox(height: 4),
                                   GestureDetector(
-                                    onTap: () => _speak(m.text, m.language),
+                                    onTap: () => _speak(
+                                      m.text,
+                                      m.language,
+                                      listenAfter: false,
+                                    ),
                                     child: Text(
-                                      m.language == 'hi' ? 'सुनें 🔊' : 'Listen 🔊',
+                                      m.language == 'hi'
+                                          ? 'सुनें 🔊'
+                                          : 'Listen 🔊',
                                       style: const TextStyle(
                                         fontSize: 11.5,
                                         color: AppColors.primary,
@@ -588,13 +917,14 @@ class _FloatingVoiceAssistantState
                                     p,
                                     style: const TextStyle(fontSize: 12),
                                   ),
-                                  onPressed:
-                                      _isProcessing ? null : () => _sendMessage(p),
+                                  onPressed: _isProcessing
+                                      ? null
+                                      : () => _sendMessage(p),
                                 ),
                               )
                               .toList(),
                         ),
-                      if (_isListening || _interimText.isNotEmpty)
+                      if (_isListening || _isTranscribing)
                         Container(
                           margin: const EdgeInsets.only(top: 8),
                           padding: const EdgeInsets.all(10),
@@ -602,17 +932,41 @@ class _FloatingVoiceAssistantState
                             color: AppColors.primarySoft,
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(
-                            _interimText.isEmpty
-                                ? (_language == 'hi'
-                                    ? 'सुन रहा हूँ... स्पष्ट बोलें'
-                                    : 'Listening... speak clearly')
-                                : _interimText,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              color: AppColors.primary,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          child: Row(
+                            children: [
+                              if (_isTranscribing)
+                                const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.primary,
+                                  ),
+                                )
+                              else
+                                const Icon(
+                                  Icons.graphic_eq,
+                                  size: 18,
+                                  color: AppColors.primary,
+                                ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _isTranscribing
+                                      ? (_language == 'hi'
+                                          ? 'आपकी आवाज़ समझ रहा हूँ...'
+                                          : 'Transcribing with AI...')
+                                      : (_language == 'hi'
+                                          ? 'सुन रहा हूँ... बोलकर स्टॉप बटन दबाएँ'
+                                          : 'Listening... tap stop button when done'),
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    color: AppColors.primary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       if (_needsConfirmation)
@@ -647,17 +1001,6 @@ class _FloatingVoiceAssistantState
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                 ),
-                              const SizedBox(height: 6),
-                              Text('Title: ${_draft['title'] ?? '-'}',
-                                  style: const TextStyle(fontSize: 12.5)),
-                              Text(
-                                'Category: ${AppConstants.grievanceCategoryLabels[_draft['category']] ?? _draft['category']}',
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
-                              Text(
-                                'Location: ${_draft['location'] ?? 'Not specified'}',
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
                               const SizedBox(height: 8),
                               Row(
                                 children: [
@@ -717,10 +1060,10 @@ class _FloatingVoiceAssistantState
                   child: Row(
                     children: [
                       IconButton.filled(
-                        onPressed: _isProcessing
+                        onPressed: _isProcessing || _isTranscribing
                             ? null
                             : () => _isListening
-                                ? _speech.stop()
+                                ? _stopListeningAndTranscribe()
                                 : _startListening(),
                         style: IconButton.styleFrom(
                           backgroundColor: _isListening
@@ -730,7 +1073,10 @@ class _FloatingVoiceAssistantState
                               ? Colors.white
                               : AppColors.primary,
                         ),
-                        icon: Icon(_isListening ? Icons.mic_off : Icons.mic),
+                        tooltip: _isListening
+                            ? 'Stop & Send'
+                            : 'Tap to Speak',
+                        icon: Icon(_isListening ? Icons.stop : Icons.mic),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -776,7 +1122,10 @@ class _FloatingVoiceAssistantState
               _isListening ? AppColors.destructive : AppColors.primary,
           foregroundColor: Colors.white,
           shape: const CircleBorder(),
-          child: Icon(_isOpen && _isListening ? Icons.mic_off : Icons.mic, size: 28),
+          child: Icon(
+            _isOpen && _isListening ? Icons.mic_off : Icons.mic,
+            size: 28,
+          ),
         ),
       ],
     );

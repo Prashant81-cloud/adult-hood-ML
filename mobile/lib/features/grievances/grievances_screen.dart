@@ -7,6 +7,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../assistant/voice_navigation_controller.dart';
 
 final grievanceRefreshTickProvider =
     NotifierProvider<_GrievanceRefreshTick, int>(_GrievanceRefreshTick.new);
@@ -97,17 +98,32 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
         },
       );
       final g = Map<String, dynamic>.from(data['grievance'] as Map);
+      final trackingId = g['trackingId']?.toString() ?? '';
       _titleCtrl.clear();
       _descCtrl.clear();
       _locationCtrl.clear();
       if (!mounted) return;
       setState(() {
-        _success = 'Grievance ${g['trackingId']} submitted.';
+        _success = 'Grievance $trackingId submitted.';
       });
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.grievance,
+              success: true,
+              message: 'Done! Your grievance is submitted with tracking ID $trackingId.',
+            ),
+          );
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.detailedMessage);
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.grievance,
+              success: false,
+              message: 'Could not submit grievance: ${e.detailedMessage}',
+            ),
+          );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -134,7 +150,40 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
     }
   }
 
+  void _handleVoiceCommand(VoiceUiCommand cmd) {
+    if (cmd.form != VoiceFormId.grievance) return;
+    if (cmd.type == VoiceCommandType.fillField) {
+      final val = cmd.value?.toString() ?? '';
+      setState(() {
+        switch (cmd.field) {
+          case 'category':
+            if (AppConstants.grievanceCategoryLabels.containsKey(val)) {
+              _category = val;
+            }
+            break;
+          case 'priority':
+            if (AppConstants.grievancePriorityLabels.containsKey(val)) {
+              _priority = val;
+            }
+            break;
+          case 'title':
+            _titleCtrl.text = val;
+            break;
+          case 'description':
+            _descCtrl.text = val;
+            break;
+          case 'location':
+            _locationCtrl.text = val;
+            break;
+        }
+      });
+    } else if (cmd.type == VoiceCommandType.submitForm) {
+      _submit();
+    }
+  }
+
   Widget _buildContent() {
+    final navState = ref.watch(voiceNavigationProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -166,6 +215,7 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+                    key: ValueKey('grv-cat-$_category'),
                     initialValue: _category,
                     decoration: const InputDecoration(labelText: 'Category'),
                     items: AppConstants.grievanceCategoryLabels.entries
@@ -182,6 +232,7 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+                    key: ValueKey('grv-prio-$_priority'),
                     initialValue: _priority,
                     decoration: const InputDecoration(labelText: 'Priority'),
                     items: AppConstants.grievancePriorityLabels.entries
@@ -197,41 +248,65 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
                     },
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _titleCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Title (min 5 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(
+                      VoiceFormId.grievance,
+                      'title',
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 5)
-                            ? 'Enter at least 5 characters'
-                            : null,
+                    child: TextFormField(
+                      controller: _titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Title (min 5 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 5)
+                              ? 'Enter at least 5 characters'
+                              : null,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _descCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Description (min 10 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(
+                      VoiceFormId.grievance,
+                      'description',
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 10)
-                            ? 'Enter at least 10 characters'
-                            : null,
+                    child: TextFormField(
+                      controller: _descCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Description (min 10 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 10)
+                              ? 'Enter at least 10 characters'
+                              : null,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _locationCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Location (optional)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(
+                      VoiceFormId.grievance,
+                      'location',
+                    ),
+                    child: TextFormField(
+                      controller: _locationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Location (optional)',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
-                  ElevatedButton.icon(
-                    onPressed: _isSubmitting ? null : _submit,
-                    icon: const Icon(Icons.send_rounded),
-                    label: Text(
-                      _isSubmitting ? 'Submitting...' : 'Submit Grievance',
+                  VoiceHighlightBox(
+                    active: navState.isSubmitHighlighted(VoiceFormId.grievance),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSubmitting ? null : _submit,
+                        icon: const Icon(Icons.send_rounded),
+                        label: Text(
+                          _isSubmitting ? 'Submitting...' : 'Submit Grievance',
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -304,6 +379,12 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
   Widget build(BuildContext context) {
     ref.listen<int>(grievanceRefreshTickProvider, (prev, next) {
       if (prev != next) _load();
+    });
+    ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
+      final cmd = next.lastCommand;
+      if (cmd != null && cmd.seq != prev?.lastCommand?.seq) {
+        _handleVoiceCommand(cmd);
+      }
     });
 
     if (widget.embedded) return _buildContent();

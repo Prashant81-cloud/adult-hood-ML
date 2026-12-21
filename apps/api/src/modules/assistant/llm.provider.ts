@@ -188,6 +188,117 @@ class OpenAIAssistantProvider implements AssistantLlmProvider {
   }
 }
 
+export interface TranscribeAudioInput {
+  audioBase64: string;
+  mimeType: string;
+  preferredLanguage?: SupportedLanguage;
+}
+
+export interface TranscribeAudioResult {
+  transcript: string;
+  language: SupportedLanguage;
+}
+
+const TRANSCRIBE_SYSTEM_PROMPT = `You are a highly accurate speech-to-text transcriber for an Indian senior citizen assistance app (adultHOOD).
+The speaker may speak English, Hindi, or mixed Hinglish (often with Indian accents, pauses, or slow speech).
+Return ONLY a single valid JSON object:
+{
+  "transcript": string,
+  "language": "en" | "hi"
+}
+Rules:
+1. Transcribe faithfully what the speaker actually said. Do not answer their question and do not invent words.
+2. Preserve exact numbers, phone digits, street/sector names (e.g., "Sector 18"), tracking IDs (e.g., "GRV-..."), and medicine names in clear Latin script where spoken in English.
+3. If the speaker speaks mainly Hindi, transcribe clearly in Hinglish or Devanagari (keep "language": "hi"). If mainly English, use English ("language": "en").
+4. If the audio is silent or unintelligible, return { "transcript": "", "language": "en" }.`;
+
+export async function transcribeAudioWithGemini(
+  input: TranscribeAudioInput
+): Promise<TranscribeAudioResult> {
+  if (!env.LLM_API_KEY || env.LLM_PROVIDER === "openai" || env.LLM_PROVIDER === "fallback") {
+    throw new Error("Gemini API key is not configured for audio transcription");
+  }
+  if (env.LLM_PROVIDER === "auto" && env.LLM_API_KEY.startsWith("sk-")) {
+    throw new Error("Audio transcription requires a Gemini API key");
+  }
+
+  const model = env.LLM_MODEL ?? "gemini-3.1-flash-lite";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(env.LLM_API_KEY)}`;
+
+  // Strip optional data URL prefix if caller sent a data URI
+  const commaIdx = input.audioBase64.indexOf(",");
+  const rawBase64 =
+    commaIdx >= 0 ? input.audioBase64.slice(commaIdx + 1).trim() : input.audioBase64.trim();
+
+  // Normalize audio/x-m4a -> audio/mp4 for best Gemini MIME compatibility
+  const normalizedMime =
+    input.mimeType === "audio/x-m4a" || input.mimeType === "audio/m4a"
+      ? "audio/mp4"
+      : input.mimeType.split(";")[0]?.trim() || "audio/webm";
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: TRANSCRIBE_SYSTEM_PROMPT }] },
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Preferred language hint: ${input.preferredLanguage ?? "auto"}. Transcribe this audio accurately.`,
+            },
+            {
+              inlineData: {
+                mimeType: normalizedMime,
+                data: rawBase64,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.0,
+        responseMimeType: "application/json",
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gemini audio transcription failed with status ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) {
+    throw new Error("Gemini returned empty transcription");
+  }
+
+  const cleaned = text
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "");
+  const parsed = z
+    .object({
+      transcript: z.string().trim().max(2000),
+      language: z.enum(SUPPORTED_LANGUAGES).default(input.preferredLanguage ?? "en"),
+    })
+    .parse(JSON.parse(cleaned));
+
+  return {
+    transcript: parsed.transcript,
+    language: parsed.language,
+  };
+}
+
 export function createConfiguredLlmProvider(): AssistantLlmProvider | null {
   if (env.LLM_PROVIDER === "fallback" || !env.LLM_API_KEY) {
     return null;

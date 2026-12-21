@@ -169,24 +169,38 @@ export function PortalShell({
 
   return (
     <div className="flex flex-1 flex-col">
-      <header className="border-b border-border bg-card">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-4">
+      <header className="sticky top-0 z-30 border-b border-border/80 bg-[#fbf8f3]/85 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-6 py-3.5">
           <div className="flex items-center gap-3">
-            <Link href="/" className="text-xl font-bold tracking-tight">
+            <Link
+              href="/"
+              className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-foreground"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#f29d56] to-[#dc7238] text-xs font-extrabold text-white shadow-[0_4px_12px_rgba(220,114,56,0.35)]">
+                aH
+              </span>
               {APP_NAME}
             </Link>
-            <Badge variant="secondary">{ROLE_LABELS[portalRole]} Portal</Badge>
+            <Badge
+              variant="secondary"
+              className="border border-border bg-card text-foreground shadow-[0_1px_4px_rgba(92,64,38,0.04)]"
+            >
+              {ROLE_LABELS[portalRole]} Portal
+            </Badge>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden text-sm text-muted-foreground sm:inline">
+          <div className="flex items-center gap-2.5">
+            <span className="hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground shadow-[0_1px_4px_rgba(92,64,38,0.04)] sm:inline-flex">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#f29d56] to-[#dc7238] text-[11px] font-bold text-white">
+                {user.name.trim().slice(0, 1).toUpperCase() || "U"}
+              </span>
               {user.name}
             </span>
             {portalRole === "senior" ? (
               <Link
                 href="/senior/identity-profile"
-                className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-[0_2px_8px_rgba(92,64,38,0.04)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
-                <IdCard className="h-4 w-4" />
+                <IdCard className="h-4 w-4 text-primary" />
                 <span className="hidden sm:inline">Digital ID &amp; Profile</span>
                 <span className="sm:hidden">ID &amp; Profile</span>
               </Link>

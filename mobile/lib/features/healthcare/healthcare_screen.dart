@@ -12,6 +12,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../assistant/voice_navigation_controller.dart';
 
 class HealthcareScreen extends ConsumerStatefulWidget {
   const HealthcareScreen({super.key, this.embedded = false});
@@ -186,6 +187,7 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
             data: payload,
           );
       final req = Map<String, dynamic>.from(data['request'] as Map);
+      final code = req['requestCode']?.toString() ?? '';
       _titleCtrl.clear();
       _descCtrl.clear();
       _timeCtrl.clear();
@@ -193,12 +195,26 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
       _dosageCtrl.clear();
       if (!mounted) return;
       setState(() {
-        _success = 'Submitted healthcare request ${req['requestCode']}.';
+        _success = 'Submitted healthcare request $code.';
       });
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.healthcare,
+              success: true,
+              message: 'Done! Healthcare request $code submitted.',
+            ),
+          );
       await _loadRequests();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.detailedMessage);
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.healthcare,
+              success: false,
+              message: 'Could not submit healthcare request: ${e.detailedMessage}',
+            ),
+          );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -281,7 +297,44 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
     }
   }
 
+  void _handleVoiceCommand(VoiceUiCommand cmd) {
+    if (cmd.form != VoiceFormId.healthcare) return;
+    if (cmd.type == VoiceCommandType.fillField) {
+      final val = cmd.value?.toString() ?? '';
+      setState(() {
+        switch (cmd.field) {
+          case 'requestKind':
+            if (AppConstants.healthcareRequestKindLabels.containsKey(val)) {
+              _requestKind = val;
+            }
+            break;
+          case 'title':
+            _titleCtrl.text = val;
+            break;
+          case 'description':
+            _descCtrl.text = val;
+            break;
+          case 'medicineNames':
+            _medNamesCtrl.text = val;
+            break;
+          case 'address':
+            _addressCtrl.text = val;
+            break;
+          case 'phone':
+            _phoneCtrl.text = val;
+            break;
+          case 'preferredDateTime':
+            _timeCtrl.text = val;
+            break;
+        }
+      });
+    } else if (cmd.type == VoiceCommandType.submitForm) {
+      _submitRequest();
+    }
+  }
+
   Widget _buildContent() {
+    final navState = ref.watch(voiceNavigationProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -455,6 +508,7 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+                    key: ValueKey('hc-kind-$_requestKind'),
                     initialValue: _requestKind,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Assistance Type'),
@@ -475,43 +529,52 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
                     const DisclaimerBox(AppConstants.medicineDeliveryDisclaimer),
                   ],
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _titleCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Request summary (min 4 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.healthcare, 'title'),
+                    child: TextFormField(
+                      controller: _titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Request summary (min 4 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 4)
+                              ? 'Enter at least 4 characters'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 4)
-                            ? 'Enter at least 4 characters'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _descCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Details (min 8 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.healthcare, 'description'),
+                    child: TextFormField(
+                      controller: _descCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Details (min 8 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 8)
+                              ? 'Please enter at least 8 characters of details'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 8)
-                            ? 'Please enter at least 8 characters of details'
-                            : null,
                   ),
                   if (_requestKind == 'medicine_delivery') ...[
                     const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _medNamesCtrl,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Medicine names (comma or newline separated)',
+                    VoiceHighlightBox(
+                      active: navState.isFieldHighlighted(VoiceFormId.healthcare, 'medicineNames'),
+                      child: TextFormField(
+                        controller: _medNamesCtrl,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText: 'Medicine names (comma or newline separated)',
+                        ),
+                        validator: (v) {
+                          if (_requestKind != 'medicine_delivery') return null;
+                          if (v == null || v.trim().isEmpty) {
+                            return 'Enter at least one medicine name';
+                          }
+                          return null;
+                        },
                       ),
-                      validator: (v) {
-                        if (_requestKind != 'medicine_delivery') return null;
-                        if (v == null || v.trim().isEmpty) {
-                          return 'Enter at least one medicine name';
-                        }
-                        return null;
-                      },
                     ),
                     const SizedBox(height: 10),
                     TextField(
@@ -522,34 +585,43 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _addressCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Visit / delivery address (min 5 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.healthcare, 'address'),
+                    child: TextFormField(
+                      controller: _addressCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Visit / delivery address (min 5 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 5)
+                              ? 'Enter at least 5 characters'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 5)
-                            ? 'Enter at least 5 characters'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _phoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Contact phone (min 7 digits)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.healthcare, 'phone'),
+                    child: TextFormField(
+                      controller: _phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'Contact phone (min 7 digits)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 7)
+                              ? 'Enter a valid phone number'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 7)
-                            ? 'Enter a valid phone number'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _timeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Preferred date / time (optional)',
-                      hintText: 'Tomorrow morning 10 AM',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.healthcare, 'preferredDateTime'),
+                    child: TextField(
+                      controller: _timeCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Preferred date / time (optional)',
+                        hintText: 'Tomorrow morning 10 AM',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -582,11 +654,17 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
                         setState(() => _preferredProviderId = v ?? ''),
                   ),
                   const SizedBox(height: 16),
-                  ElevatedButton.icon(
-                    onPressed: _isSubmitting ? null : _submitRequest,
-                    icon: const Icon(Icons.send_rounded),
-                    label: Text(
-                      _isSubmitting ? 'Submitting...' : 'Submit Healthcare Request',
+                  VoiceHighlightBox(
+                    active: navState.isSubmitHighlighted(VoiceFormId.healthcare),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSubmitting ? null : _submitRequest,
+                        icon: const Icon(Icons.send_rounded),
+                        label: Text(
+                          _isSubmitting ? 'Submitting...' : 'Submit Healthcare Request',
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -707,6 +785,12 @@ class _HealthcareScreenState extends ConsumerState<HealthcareScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
+      final cmd = next.lastCommand;
+      if (cmd != null && cmd.seq != prev?.lastCommand?.seq) {
+        _handleVoiceCommand(cmd);
+      }
+    });
     if (widget.embedded) return _buildContent();
     return RefreshIndicator(
       onRefresh: _loadAll,

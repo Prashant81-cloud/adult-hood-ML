@@ -42,6 +42,7 @@ const allowedOrigins = env.FRONTEND_URL.split(",")
 
 app.use(securityHeaders);
 app.use(enforceHttpsInProduction);
+app.use("/api/assistant/transcribe", express.json({ limit: "6mb" }));
 app.use("/api/identity/me/documents", express.json({ limit: "3mb" }));
 app.use("/api/identity/me/photo", express.json({ limit: "1mb" }));
 app.use("/api/welfare/requests/:id/documents", express.json({ limit: "3mb" }));

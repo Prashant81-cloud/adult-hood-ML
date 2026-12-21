@@ -3,11 +3,12 @@
 import * as React from "react";
 import {
   CheckCircle2,
+  Loader2,
   Mic,
-  MicOff,
   RotateCcw,
   Send,
   Sparkles,
+  Square,
   Volume2,
   VolumeX,
   X,
@@ -20,6 +21,7 @@ import {
   type AssistantGrievanceDraft,
   type AssistantHistoryTurn,
   type AssistantMissingField,
+  type AssistantTranscribeResponseData,
   type AssistantTurnResponseData,
   type Grievance,
   type SupportedLanguage,
@@ -33,40 +35,6 @@ import { GrievanceStatusBadge } from "@/components/grievances/grievance-badges";
 
 export const ASSISTANT_GRIEVANCE_CREATED_EVENT = "adulthood:grievance-created";
 
-interface SpeechRecognitionResultAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  0: SpeechRecognitionResultAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error: string;
-}
-
-interface SpeechRecognitionInstance {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  maxAlternatives: number;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
-
 interface ChatEntry {
   id: string;
   role: "user" | "assistant";
@@ -76,13 +44,52 @@ interface ChatEntry {
   grievanceStatusResult?: Grievance | null;
 }
 
-function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+const MAX_RECORDING_MS = 25_000;
+
+function pickRecorderMimeType(): string {
+  if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
+    return "audio/webm";
+  }
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+    "audio/ogg",
+  ];
+  for (const candidate of candidates) {
+    if (MediaRecorder.isTypeSupported(candidate)) {
+      return candidate;
+    }
+  }
+  return "audio/webm";
+}
+
+function normalizeMimeForApi(
+  mimeType: string
+): "audio/webm" | "audio/mp4" | "audio/ogg" | "audio/wav" | "audio/mpeg" | "audio/aac" {
+  const base = mimeType.split(";")[0]?.trim().toLowerCase() ?? "audio/webm";
+  if (base === "audio/mp4" || base === "audio/x-m4a" || base === "audio/m4a") {
+    return "audio/mp4";
+  }
+  if (base === "audio/ogg") return "audio/ogg";
+  if (base === "audio/wav") return "audio/wav";
+  if (base === "audio/mpeg") return "audio/mpeg";
+  if (base === "audio/aac") return "audio/aac";
+  return "audio/webm";
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Failed to read recorded audio"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 const subscribeNoop = () => () => {};
@@ -118,9 +125,12 @@ export function FloatingVoiceAssistant() {
 
   const [isOpen, setIsOpen] = React.useState(false);
   const [language, setLanguage] = React.useState<SupportedLanguage>(initialLang);
-  const speechSupported = React.useSyncExternalStore(
+  const recorderSupported = React.useSyncExternalStore(
     subscribeNoop,
-    () => Boolean(getSpeechRecognitionCtor()),
+    () =>
+      typeof window !== "undefined" &&
+      typeof MediaRecorder !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia),
     () => false
   );
   const ttsSupported = React.useSyncExternalStore(
@@ -131,7 +141,7 @@ export function FloatingVoiceAssistant() {
 
   const [voiceEnabled, setVoiceEnabled] = React.useState(true);
   const [isListening, setIsListening] = React.useState(false);
-  const [interimTranscript, setInterimTranscript] = React.useState("");
+  const [isTranscribing, setIsTranscribing] = React.useState(false);
   const [micError, setMicError] = React.useState<string | null>(null);
 
   const [textInput, setTextInput] = React.useState("");
@@ -151,36 +161,69 @@ export function FloatingVoiceAssistant() {
     string | null
   >(null);
 
-  const recognitionRef = React.useRef<SpeechRecognitionInstance | null>(null);
+  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = React.useRef<MediaStream | null>(null);
+  const audioChunksRef = React.useRef<Blob[]>([]);
+  const maxRecordTimerRef = React.useRef<number | null>(null);
+  const recordingStartedAtRef = React.useRef<number>(0);
   const abortedRef = React.useRef(false);
   const chatEndRef = React.useRef<HTMLDivElement | null>(null);
+
+  const clearRecordTimer = React.useCallback(() => {
+    if (maxRecordTimerRef.current !== null) {
+      window.clearTimeout(maxRecordTimerRef.current);
+      maxRecordTimerRef.current = null;
+    }
+  }, []);
+
+  const releaseMediaStream = React.useCallback(() => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+  }, []);
 
   React.useEffect(() => {
     if (isOpen) {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [isOpen, messages, needsConfirmation, interimTranscript]);
+  }, [isOpen, messages, needsConfirmation, isListening, isTranscribing]);
 
   React.useEffect(() => {
     return () => {
       abortedRef.current = true;
-      recognitionRef.current?.abort();
+      clearRecordTimer();
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+      releaseMediaStream();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
     };
-  }, []);
+  }, [clearRecordTimer, releaseMediaStream]);
 
   const stopAudioActivity = React.useCallback(() => {
     abortedRef.current = true;
-    recognitionRef.current?.abort();
-    recognitionRef.current = null;
+    clearRecordTimer();
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
+      mediaRecorderRef.current.stop();
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+    releaseMediaStream();
     setIsListening(false);
-    setInterimTranscript("");
+    setIsTranscribing(false);
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-  }, []);
+  }, [clearRecordTimer, releaseMediaStream]);
 
   const closeWidget = React.useCallback(() => {
     stopAudioActivity();
@@ -230,21 +273,21 @@ export function FloatingVoiceAssistant() {
   );
 
   const sendMessageToAssistant = React.useCallback(
-    async (rawText: string) => {
+    async (rawText: string, languageOverride?: SupportedLanguage) => {
       const trimmed = rawText.trim();
       if (!trimmed || isProcessing) return;
 
+      const activeLang = languageOverride ?? language;
       setErrorMessage(null);
       setMicError(null);
       setTextInput("");
-      setInterimTranscript("");
       setIsProcessing(true);
 
       const userEntry: ChatEntry = {
         id: `user-${Date.now()}`,
         role: "user",
         text: trimmed,
-        language,
+        language: activeLang,
       };
       setMessages((prev) => [...prev, userEntry]);
 
@@ -259,7 +302,7 @@ export function FloatingVoiceAssistant() {
             method: "POST",
             body: JSON.stringify({
               message: trimmed,
-              preferredLanguage: language,
+              preferredLanguage: activeLang,
               history: historyPayload,
               draft,
               pendingMissingField,
@@ -297,16 +340,28 @@ export function FloatingVoiceAssistant() {
     [draft, isProcessing, language, messages, pendingMissingField, speakText]
   );
 
-  const startListening = React.useCallback(() => {
+  const stopListeningAndTranscribe = React.useCallback(() => {
+    clearRecordTimer();
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    setIsListening(false);
+    setIsTranscribing(true);
+    recorder.stop();
+  }, [clearRecordTimer]);
+
+  const startListening = React.useCallback(async () => {
     setMicError(null);
     abortedRef.current = false;
 
-    const RecognitionCtor = getSpeechRecognitionCtor();
-    if (!RecognitionCtor) {
+    if (
+      typeof window === "undefined" ||
+      typeof MediaRecorder === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
       setMicError(
         language === "hi"
-          ? "इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है। कृपया नीचे टाइप करें।"
-          : "Voice recognition is unavailable in this browser. You can type below."
+          ? "इस ब्राउज़र में वॉइस रिकॉर्डिंग उपलब्ध नहीं है। कृपया नीचे टाइप करें।"
+          : "Voice recording is unavailable in this browser. You can type below."
       );
       return;
     }
@@ -315,92 +370,148 @@ export function FloatingVoiceAssistant() {
       window.speechSynthesis.cancel();
     }
 
-    const recognition = new RecognitionCtor();
-    recognition.lang = language === "hi" ? "hi-IN" : "en-IN";
-    recognition.interimResults = true;
-    recognition.continuous = false;
-    recognition.maxAlternatives = 1;
-
-    let finalText = "";
-
-    recognition.onstart = () => {
-      setIsListening(true);
-      setInterimTranscript("");
-    };
-
-    recognition.onresult = (event: SpeechRecognitionEventLike) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        const transcript = result[0]?.transcript ?? "";
-        if (result.isFinal) {
-          finalText += `${transcript} `;
-        } else {
-          interim += transcript;
-        }
-      }
-      setInterimTranscript((finalText + interim).trim());
-    };
-
-    recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
-      setIsListening(false);
-      if (abortedRef.current || event.error === "aborted") {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (abortedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      if (
-        event.error === "not-allowed" ||
-        event.error === "service-not-allowed"
-      ) {
-        setMicError(
-          language === "hi"
+
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const chosenMime = pickRecorderMimeType();
+      const recorder = new MediaRecorder(stream, { mimeType: chosenMime });
+      mediaRecorderRef.current = recorder;
+      recordingStartedAtRef.current = Date.now();
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        clearRecordTimer();
+        releaseMediaStream();
+        mediaRecorderRef.current = null;
+        audioChunksRef.current = [];
+        setIsListening(false);
+        setIsTranscribing(false);
+        if (!abortedRef.current) {
+          setMicError(
+            language === "hi"
+              ? "ऑडियो रिकॉर्ड करने में समस्या आई। कृपया नीचे टाइप करें।"
+              : "Could not record audio. Please try again or type below."
+          );
+        }
+      };
+
+      recorder.onstop = () => {
+        clearRecordTimer();
+        const elapsedMs = Date.now() - recordingStartedAtRef.current;
+        const chunks = audioChunksRef.current;
+        const actualMime = recorder.mimeType || chosenMime;
+        audioChunksRef.current = [];
+        mediaRecorderRef.current = null;
+        releaseMediaStream();
+        setIsListening(false);
+
+        if (abortedRef.current) {
+          setIsTranscribing(false);
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: actualMime });
+        if (elapsedMs < 350 || blob.size < 512) {
+          setIsTranscribing(false);
+          setMicError(
+            language === "hi"
+              ? "आवाज़ बहुत छोटी थी। माइक दबाएँ, बोलें, फिर स्टॉप दबाएँ।"
+              : "Recording was too short. Tap mic, speak clearly, then tap stop."
+          );
+          return;
+        }
+
+        setIsTranscribing(true);
+        void (async () => {
+          try {
+            const audioBase64 = await blobToBase64(blob);
+            if (abortedRef.current) return;
+            const res = await apiFetch<AssistantTranscribeResponseData>(
+              "/api/assistant/transcribe",
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  audioBase64,
+                  mimeType: normalizeMimeForApi(actualMime),
+                  preferredLanguage: language,
+                }),
+              }
+            );
+            if (abortedRef.current) return;
+
+            const transcript = res.transcript.trim();
+            if (!transcript) {
+              setIsTranscribing(false);
+              setMicError(
+                language === "hi"
+                  ? "कोई आवाज़ सुनाई नहीं दी। दोबारा बोलें या टाइप करें।"
+                  : "No speech detected. Tap the mic to try again or type below."
+              );
+              return;
+            }
+
+            setLanguage(res.language);
+            setIsTranscribing(false);
+            await sendMessageToAssistant(transcript, res.language);
+          } catch (err) {
+            if (abortedRef.current) return;
+            setIsTranscribing(false);
+            setMicError(
+              err instanceof ApiClientError
+                ? err.message
+                : language === "hi"
+                  ? "आवाज़ समझने में समस्या आई। कृपया नीचे टाइप करें।"
+                  : "Could not transcribe audio. Please try again or type below."
+            );
+          }
+        })();
+      };
+
+      recorder.start();
+      setIsListening(true);
+      maxRecordTimerRef.current = window.setTimeout(() => {
+        if (
+          mediaRecorderRef.current &&
+          mediaRecorderRef.current.state === "recording"
+        ) {
+          stopListeningAndTranscribe();
+        }
+      }, MAX_RECORDING_MS);
+    } catch (err) {
+      releaseMediaStream();
+      setIsListening(false);
+      setIsTranscribing(false);
+      const isDenied =
+        err instanceof DOMException &&
+        (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+      setMicError(
+        isDenied
+          ? language === "hi"
             ? "माइक की अनुमति नहीं मिली। कृपया अनुमति दें या नीचे टाइप करें।"
             : "Microphone permission was denied. Allow mic access or type below."
-        );
-      } else if (event.error === "no-speech") {
-        setMicError(
-          language === "hi"
-            ? "कोई आवाज़ सुनाई नहीं दी। दोबारा माइक दबाएँ या टाइप करें।"
-            : "No speech detected. Tap the mic to try again or type below."
-        );
-      } else if (event.error === "audio-capture") {
-        setMicError(
-          language === "hi"
-            ? "माइक्रोफ़ोन उपलब्ध नहीं है। कृपया नीचे टाइप करें।"
-            : "No microphone found. You can type your message below."
-        );
-      } else {
-        setMicError(
-          language === "hi"
-            ? "वॉइस पहचान में समस्या आई। कृपया नीचे टाइप करें।"
-            : "Speech recognition issue. Please type your message below."
-        );
-      }
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-      recognitionRef.current = null;
-      if (abortedRef.current) {
-        return;
-      }
-      const captured = finalText.trim();
-      if (captured.length > 0) {
-        void sendMessageToAssistant(captured);
-      }
-    };
-
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-    } catch {
-      setIsListening(false);
-      setMicError(
-        language === "hi"
-          ? "माइक्रोफ़ोन शुरू नहीं हो सका। कृपया नीचे टाइप करें।"
-          : "Could not start the microphone. You can type below."
+          : language === "hi"
+            ? "माइक्रोफ़ोन शुरू नहीं हो सका। कृपया नीचे टाइप करें।"
+            : "Could not start the microphone. You can type below."
       );
     }
-  }, [language, sendMessageToAssistant]);
+  }, [
+    clearRecordTimer,
+    language,
+    releaseMediaStream,
+    sendMessageToAssistant,
+    stopListeningAndTranscribe,
+  ]);
 
   const handleFloatingMicToggle = () => {
     if (isOpen) {
@@ -409,18 +520,18 @@ export function FloatingVoiceAssistant() {
     }
     setIsOpen(true);
     setErrorMessage(null);
-    if (!isProcessing) {
-      startListening();
+    if (!isProcessing && !isTranscribing) {
+      void startListening();
     }
   };
 
   const handleInlineMicToggle = () => {
     if (isListening) {
-      recognitionRef.current?.stop();
+      stopListeningAndTranscribe();
       return;
     }
-    if (!isProcessing) {
-      startListening();
+    if (!isProcessing && !isTranscribing) {
+      void startListening();
     }
   };
 
@@ -549,13 +660,17 @@ export function FloatingVoiceAssistant() {
                     ? language === "hi"
                       ? "सुन रहा हूँ..."
                       : "Listening..."
-                    : isProcessing
+                    : isTranscribing
                       ? language === "hi"
-                        ? "सोच रहा हूँ..."
-                        : "Thinking..."
-                      : language === "hi"
-                        ? "हिन्दी / English"
-                        : "English / हिन्दी"}
+                        ? "आवाज़ समझ रहा हूँ..."
+                        : "Transcribing..."
+                      : isProcessing
+                        ? language === "hi"
+                          ? "सोच रहा हूँ..."
+                          : "Thinking..."
+                        : language === "hi"
+                          ? "हिन्दी / English"
+                          : "English / हिन्दी"}
                 </p>
               </div>
             </div>
@@ -681,20 +796,26 @@ export function FloatingVoiceAssistant() {
               </div>
             ) : null}
 
-            {/* Live listening transcript */}
-            {isListening || interimTranscript ? (
+            {/* Listening / Transcribing indicator */}
+            {isListening || isTranscribing ? (
               <div className="rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
                 <div className="flex items-center gap-1.5 font-semibold text-primary">
-                  <Mic className="h-3.5 w-3.5 animate-pulse" />
-                  {language === "hi"
-                    ? "सुन रहा हूँ... स्पष्ट बोलें"
-                    : "Listening... Speak clearly"}
+                  {isTranscribing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {language === "hi"
+                        ? "आपकी आवाज़ समझ रहा हूँ..."
+                        : "Transcribing with AI..."}
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-3.5 w-3.5 animate-pulse" />
+                      {language === "hi"
+                        ? "सुन रहा हूँ... बोलकर स्टॉप दबाएँ"
+                        : "Listening... tap stop when done"}
+                    </>
+                  )}
                 </div>
-                {interimTranscript ? (
-                  <p className="mt-1 text-sm text-foreground">
-                    {interimTranscript}
-                  </p>
-                ) : null}
               </div>
             ) : null}
 
@@ -796,12 +917,15 @@ export function FloatingVoiceAssistant() {
               size="sm"
               variant={isListening ? "destructive" : "outline"}
               onClick={handleInlineMicToggle}
-              disabled={isProcessing || !speechSupported}
-              aria-label={isListening ? "Stop listening" : "Start listening"}
+              disabled={isProcessing || isTranscribing || !recorderSupported}
+              aria-label={isListening ? "Stop and send" : "Start listening"}
+              title={isListening ? "Stop & Send" : "Tap to Speak"}
               className="h-10 w-10 shrink-0 rounded-full p-0"
             >
-              {isListening ? (
-                <MicOff className="h-4 w-4 animate-pulse" />
+              {isTranscribing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isListening ? (
+                <Square className="h-4 w-4 fill-current" />
               ) : (
                 <Mic className="h-4 w-4" />
               )}
@@ -829,7 +953,7 @@ export function FloatingVoiceAssistant() {
             </Button>
           </form>
 
-          {!speechSupported ? (
+          {!recorderSupported ? (
             <div className="border-t border-border bg-secondary/40 px-3 py-1.5 text-center text-[11px] text-muted-foreground">
               {language === "hi"
                 ? "इस ब्राउज़र में माइक उपलब्ध नहीं है — टाइप करके उपयोग करें।"
@@ -871,7 +995,7 @@ export function FloatingVoiceAssistant() {
           />
         ) : null}
         {isOpen && isListening ? (
-          <MicOff className="relative h-6 w-6" />
+          <Square className="relative h-5 w-5 fill-current" />
         ) : (
           <Mic className="relative h-6 w-6" />
         )}

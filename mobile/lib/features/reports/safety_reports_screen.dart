@@ -9,6 +9,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../assistant/voice_navigation_controller.dart';
 
 class SafetyReportsScreen extends ConsumerStatefulWidget {
   const SafetyReportsScreen({super.key, this.embedded = false});
@@ -95,6 +96,7 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
         },
       );
       final report = Map<String, dynamic>.from(data['report'] as Map);
+      final code = report['reportCode']?.toString() ?? '';
       _subjectCtrl.clear();
       _descCtrl.clear();
       _locationCtrl.clear();
@@ -102,18 +104,60 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
       if (!mounted) return;
       setState(() {
         _success =
-            'Confidential report ${report['reportCode']} submitted securely to administrators.';
+            'Confidential report $code submitted securely to administrators.';
       });
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.safetyReport,
+              success: true,
+              message: 'Done! Confidential report $code submitted.',
+            ),
+          );
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.detailedMessage);
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.safetyReport,
+              success: false,
+              message: 'Could not submit safety report: ${e.detailedMessage}',
+            ),
+          );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
+  void _handleVoiceCommand(VoiceUiCommand cmd) {
+    if (cmd.form != VoiceFormId.safetyReport) return;
+    if (cmd.type == VoiceCommandType.fillField) {
+      final val = cmd.value?.toString() ?? '';
+      setState(() {
+        switch (cmd.field) {
+          case 'category':
+            if (AppConstants.safetyReportCategoryLabels.containsKey(val)) {
+              _category = val;
+            }
+            break;
+          case 'subject':
+            _subjectCtrl.text = val;
+            break;
+          case 'description':
+            _descCtrl.text = val;
+            break;
+          case 'incidentLocation':
+            _locationCtrl.text = val;
+            break;
+        }
+      });
+    } else if (cmd.type == VoiceCommandType.submitForm) {
+      _submit();
+    }
+  }
+
   Widget _buildContent() {
+    final navState = ref.watch(voiceNavigationProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -140,6 +184,7 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   DropdownButtonFormField<String>(
+                    key: ValueKey('rpt-cat-$_category'),
                     initialValue: _category,
                     decoration: const InputDecoration(labelText: 'Category'),
                     items: AppConstants.safetyReportCategoryLabels.entries
@@ -155,33 +200,42 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
                     },
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _subjectCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Subject (min 5 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.safetyReport, 'subject'),
+                    child: TextFormField(
+                      controller: _subjectCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Subject (min 5 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 5)
+                              ? 'Enter at least 5 characters'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 5)
-                            ? 'Enter at least 5 characters'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _descCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'What happened? (min 10 chars)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.safetyReport, 'description'),
+                    child: TextFormField(
+                      controller: _descCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'What happened? (min 10 chars)',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 10)
+                              ? 'Enter at least 10 characters'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 10)
-                            ? 'Enter at least 10 characters'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _locationCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Incident location (optional)',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.safetyReport, 'incidentLocation'),
+                    child: TextFormField(
+                      controller: _locationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Incident location (optional)',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -198,13 +252,19 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
                     onChanged: (v) => setState(() => _confidential = v),
                   ),
                   const SizedBox(height: 8),
-                  ElevatedButton.icon(
-                    onPressed: _isSubmitting ? null : _submit,
-                    icon: const Icon(Icons.shield_outlined),
-                    label: Text(
-                      _isSubmitting
-                          ? 'Submitting...'
-                          : 'Submit Confidential Report',
+                  VoiceHighlightBox(
+                    active: navState.isSubmitHighlighted(VoiceFormId.safetyReport),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSubmitting ? null : _submit,
+                        icon: const Icon(Icons.shield_outlined),
+                        label: Text(
+                          _isSubmitting
+                              ? 'Submitting...'
+                              : 'Submit Confidential Report',
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -281,6 +341,12 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
+      final cmd = next.lastCommand;
+      if (cmd != null && cmd.seq != prev?.lastCommand?.seq) {
+        _handleVoiceCommand(cmd);
+      }
+    });
     if (widget.embedded) return _buildContent();
     return RefreshIndicator(
       onRefresh: _load,

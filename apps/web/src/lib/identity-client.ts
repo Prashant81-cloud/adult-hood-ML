@@ -121,7 +121,7 @@ export async function downloadDigitalIdentityCardPng(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Header band
-  ctx.fillStyle = "#0f5132";
+  ctx.fillStyle = "#df7e45";
   ctx.fillRect(0, 0, canvas.width, 108);
 
   ctx.fillStyle = "#ffffff";
@@ -174,7 +174,7 @@ export async function downloadDigitalIdentityCardPng(
   ctx.fillStyle = "#52525b";
   ctx.font = "16px Arial, sans-serif";
   ctx.fillText("adultHOOD IDENTITY NUMBER", 236, 250);
-  ctx.fillStyle = "#0f5132";
+  ctx.fillStyle = "#df7e45";
   ctx.font = "bold 26px monospace";
   ctx.fillText(identity.identityNumber, 236, 284);
 

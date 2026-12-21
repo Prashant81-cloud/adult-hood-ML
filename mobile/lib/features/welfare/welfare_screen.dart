@@ -11,6 +11,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../assistant/voice_navigation_controller.dart';
 
 class WelfareScreen extends ConsumerStatefulWidget {
   const WelfareScreen({super.key, this.embedded = false});
@@ -485,6 +486,16 @@ class _WelfareScreenState extends ConsumerState<WelfareScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
+      final cmd = next.lastCommand;
+      if (cmd != null &&
+          cmd.seq != prev?.lastCommand?.seq &&
+          cmd.form == VoiceFormId.welfare &&
+          cmd.type == VoiceCommandType.searchWelfare) {
+        _searchCtrl.text = cmd.value?.toString() ?? '';
+        _loadSchemes();
+      }
+    });
     if (widget.embedded) return _buildContent();
     return RefreshIndicator(
       onRefresh: _loadAll,

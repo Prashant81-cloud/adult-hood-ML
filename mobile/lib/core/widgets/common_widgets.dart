@@ -254,3 +254,56 @@ PillTone toneForStatus(String status) {
       return PillTone.neutral;
   }
 }
+
+class VoiceHighlightBox extends StatefulWidget {
+  const VoiceHighlightBox({
+    super.key,
+    required this.active,
+    required this.child,
+    this.borderRadius = 14,
+  });
+
+  final bool active;
+  final Widget child;
+  final double borderRadius;
+
+  @override
+  State<VoiceHighlightBox> createState() => _VoiceHighlightBoxState();
+}
+
+class _VoiceHighlightBoxState extends State<VoiceHighlightBox> {
+  @override
+  void didUpdateWidget(covariant VoiceHighlightBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Scrollable.ensureVisible(
+          context,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+          alignment: 0.35,
+        );
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      padding: widget.active ? const EdgeInsets.all(4) : EdgeInsets.zero,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+        border: widget.active
+            ? Border.all(color: AppColors.primary, width: 2.5)
+            : Border.all(color: Colors.transparent, width: 0),
+        color: widget.active
+            ? AppColors.primarySoft.withValues(alpha: 0.45)
+            : Colors.transparent,
+      ),
+      child: widget.child,
+    );
+  }
+}
+

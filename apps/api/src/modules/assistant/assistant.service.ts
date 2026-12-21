@@ -4,6 +4,8 @@ import {
   type AssistantConfirmResponseData,
   type AssistantGrievanceDraft,
   type AssistantMissingField,
+  type AssistantTranscribeRequest,
+  type AssistantTranscribeResponseData,
   type AssistantTurnRequest,
   type AssistantTurnResponseData,
   type Grievance,
@@ -20,6 +22,7 @@ import { runDeterministicFallback } from "./fallback.provider.js";
 import { detectLanguage } from "./language.util.js";
 import {
   createConfiguredLlmProvider,
+  transcribeAudioWithGemini,
   type StructuredLlmOutput,
 } from "./llm.provider.js";
 import { assertConsentPermitted } from "../privacy/privacy.service.js";
@@ -193,5 +196,24 @@ export async function confirmAssistantGrievance(
     grievance,
     reply,
     language: input.language,
+  };
+}
+
+export async function transcribeAssistantAudio(
+  input: AssistantTranscribeRequest,
+  seniorUser: PublicUser
+): Promise<AssistantTranscribeResponseData> {
+  await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
+
+  const result = await transcribeAudioWithGemini({
+    audioBase64: input.audioBase64,
+    mimeType: input.mimeType,
+    preferredLanguage: input.preferredLanguage,
+  });
+
+  return {
+    transcript: result.transcript,
+    language: result.language,
+    providerMode: "llm",
   };
 }

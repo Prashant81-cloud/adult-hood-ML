@@ -46,7 +46,33 @@ export const assistantConfirmRequestSchema = z.object({
   language: z.enum(SUPPORTED_LANGUAGES).default("en"),
 });
 
+export const assistantTranscribeRequestSchema = z.object({
+  audioBase64: z.string().trim().min(20, "Audio data is required").max(5_000_000),
+  mimeType: z
+    .enum([
+      "audio/m4a",
+      "audio/mp4",
+      "audio/x-m4a",
+      "audio/aac",
+      "audio/webm",
+      "audio/ogg",
+      "audio/wav",
+      "audio/mpeg",
+    ])
+    .default("audio/m4a"),
+  preferredLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+});
+
+export interface AssistantTranscribeResponseData {
+  transcript: string;
+  language: "en" | "hi";
+  providerMode: "llm" | "fallback";
+}
+
 export type AssistantTurnRequest = z.infer<typeof assistantTurnRequestSchema>;
 export type AssistantConfirmRequest = z.infer<
   typeof assistantConfirmRequestSchema
+>;
+export type AssistantTranscribeRequest = z.infer<
+  typeof assistantTranscribeRequestSchema
 >;

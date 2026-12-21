@@ -1,20 +1,24 @@
 @import "tailwindcss";
 
 :root {
-  --background: #faf9f6;
-  --foreground: #18181b;
+  --background: #fbf8f3;
+  --background-wash: #f6eade;
+  --foreground: #1c1917;
   --card: #ffffff;
-  --card-foreground: #18181b;
-  --primary: #0f5132;
+  --card-foreground: #1c1917;
+  --primary: #df7e45;
+  --primary-light: #ee9b61;
+  --primary-end: #dc7238;
+  --primary-soft: #fdeee3;
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #52525b;
-  --border: #e4e4e7;
-  --destructive: #b91c1c;
+  --secondary: #f5efe7;
+  --secondary-foreground: #1c1917;
+  --muted: #f5efe7;
+  --muted-foreground: #8c847b;
+  --border: #f0e9df;
+  --destructive: #c94a38;
   --destructive-foreground: #ffffff;
-  --ring: #0f5132;
+  --ring: #df7e45;
 }
 
 @theme inline {
@@ -32,17 +36,22 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--ring);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-plus-jakarta);
   --font-mono: var(--font-geist-mono);
 }
 
 body {
-  background: var(--background);
+  background: linear-gradient(180deg, var(--background-wash) 0%, var(--background) 280px, var(--background) 100%);
+  background-attachment: fixed;
   color: var(--foreground);
-  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.01em;
 }
 
 @media print {
+  body {
+    background: #ffffff;
+  }
   body * {
     visibility: hidden;
   }

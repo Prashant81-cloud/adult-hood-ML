@@ -9,6 +9,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../assistant/voice_navigation_controller.dart';
 
 class ServicesScreen extends ConsumerStatefulWidget {
   const ServicesScreen({super.key, this.embedded = false});
@@ -92,17 +93,32 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
         },
       );
       final created = Map<String, dynamic>.from(data['service'] as Map);
+      final code = created['requestCode']?.toString() ?? '';
       _titleCtrl.clear();
       _descCtrl.clear();
       _scheduleCtrl.clear();
       if (!mounted) return;
       setState(() {
-        _success = 'Service request ${created['requestCode']} submitted.';
+        _success = 'Service request $code submitted.';
       });
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.service,
+              success: true,
+              message: 'Done! Service request $code submitted.',
+            ),
+          );
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.detailedMessage);
+      ref.read(voiceNavigationProvider.notifier).reportSubmissionResult(
+            VoiceSubmissionResult(
+              form: VoiceFormId.service,
+              success: false,
+              message: 'Could not submit service request: ${e.detailedMessage}',
+            ),
+          );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -121,7 +137,38 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
     }
   }
 
+  void _handleVoiceCommand(VoiceUiCommand cmd) {
+    if (cmd.form != VoiceFormId.service) return;
+    if (cmd.type == VoiceCommandType.fillField) {
+      final val = cmd.value?.toString() ?? '';
+      setState(() {
+        switch (cmd.field) {
+          case 'serviceType':
+            if (AppConstants.serviceTypeLabels.containsKey(val)) {
+              _serviceType = val;
+            }
+            break;
+          case 'title':
+            _titleCtrl.text = val;
+            break;
+          case 'description':
+            _descCtrl.text = val;
+            break;
+          case 'location':
+            _locationCtrl.text = val;
+            break;
+          case 'preferredSchedule':
+            _scheduleCtrl.text = val;
+            break;
+        }
+      });
+    } else if (cmd.type == VoiceCommandType.submitForm) {
+      _submit();
+    }
+  }
+
   Widget _buildContent() {
+    final navState = ref.watch(voiceNavigationProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -148,6 +195,7 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   DropdownButtonFormField<String>(
+                    key: ValueKey('srv-type-$_serviceType'),
                     initialValue: _serviceType,
                     decoration: const InputDecoration(labelText: 'Service Type'),
                     items: AppConstants.serviceTypeLabels.entries
@@ -163,55 +211,73 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
                     },
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _titleCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Request Title (min 5 chars)',
-                      hintText: 'e.g., Weekly grocery pickup',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.service, 'title'),
+                    child: TextFormField(
+                      controller: _titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Request Title (min 5 chars)',
+                        hintText: 'e.g., Weekly grocery pickup',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 5)
+                              ? 'Enter at least 5 characters'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 5)
-                            ? 'Enter at least 5 characters'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _descCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Details (min 10 chars)',
-                      hintText: 'Describe the support you need',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.service, 'description'),
+                    child: TextFormField(
+                      controller: _descCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Details (min 10 chars)',
+                        hintText: 'Describe the support you need',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 10)
+                              ? 'Enter at least 10 characters'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 10)
-                            ? 'Enter at least 10 characters'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _locationCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Location / Address',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.service, 'location'),
+                    child: TextFormField(
+                      controller: _locationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Location / Address',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().length < 2)
+                              ? 'Enter your locality or address'
+                              : null,
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().length < 2)
-                            ? 'Enter your locality or address'
-                            : null,
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _scheduleCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Preferred Date / Time (optional)',
-                      hintText: 'e.g., Tomorrow 11 AM',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(VoiceFormId.service, 'preferredSchedule'),
+                    child: TextFormField(
+                      controller: _scheduleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Preferred Date / Time (optional)',
+                        hintText: 'e.g., Tomorrow 11 AM',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
-                  ElevatedButton.icon(
-                    onPressed: _isSubmitting ? null : _submit,
-                    icon: const Icon(Icons.send_rounded),
-                    label: Text(
-                      _isSubmitting ? 'Submitting...' : 'Request Assistance',
+                  VoiceHighlightBox(
+                    active: navState.isSubmitHighlighted(VoiceFormId.service),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSubmitting ? null : _submit,
+                        icon: const Icon(Icons.send_rounded),
+                        label: Text(
+                          _isSubmitting ? 'Submitting...' : 'Request Assistance',
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -306,6 +372,12 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
+      final cmd = next.lastCommand;
+      if (cmd != null && cmd.seq != prev?.lastCommand?.seq) {
+        _handleVoiceCommand(cmd);
+      }
+    });
     if (widget.embedded) return _buildContent();
     return RefreshIndicator(
       onRefresh: _load,

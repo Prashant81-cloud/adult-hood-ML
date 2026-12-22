@@ -197,6 +197,7 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
                   DropdownButtonFormField<String>(
                     key: ValueKey('srv-type-$_serviceType'),
                     initialValue: _serviceType,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Service Type'),
                     items: AppConstants.serviceTypeLabels.entries
                         .map(

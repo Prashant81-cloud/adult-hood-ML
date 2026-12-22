@@ -186,6 +186,7 @@ class _SafetyReportsScreenState extends ConsumerState<SafetyReportsScreen> {
                   DropdownButtonFormField<String>(
                     key: ValueKey('rpt-cat-$_category'),
                     initialValue: _category,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Category'),
                     items: AppConstants.safetyReportCategoryLabels.entries
                         .map(

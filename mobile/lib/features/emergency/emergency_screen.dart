@@ -367,6 +367,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     child: DropdownButtonFormField<String>(
                       key: ValueKey('sos-type-$_emergencyType'),
                       initialValue: _emergencyType,
+                      isExpanded: true,
                       decoration: InputDecoration(
                         labelText: t('Emergency Type'),
                       ),

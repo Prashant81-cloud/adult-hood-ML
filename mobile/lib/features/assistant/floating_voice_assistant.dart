@@ -889,15 +889,15 @@ class _FloatingVoiceAssistantState
                             ),
                             Text(
                               _isListening
-                                  ? t('Listening...')
+                                  ? t('Listening')
                                   : _isTranscribing
-                                      ? t('Transcribing...')
+                                      ? t('Understanding voice')
                                       : _flowSession.isInFlow
                                           ? (_flowSession.awaitingConfirmation
-                                              ? t('Say "Yes" to submit')
-                                              : t('Filling ${_flowSession.expectedField ?? "form"}...'))
+                                              ? t('Say Yes to submit')
+                                              : t('Filling form'))
                                           : (_isProcessing
-                                              ? t('Thinking...')
+                                              ? t('Thinking')
                                               : appLangMeta.nativeName),
                               style: const TextStyle(
                                 color: Colors.white70,
@@ -1071,8 +1071,8 @@ class _FloatingVoiceAssistantState
                               Expanded(
                                 child: Text(
                                   _isTranscribing
-                                      ? t('Transcribing with AI...')
-                                      : t('Listening... tap stop button when done'),
+                                      ? t('Understanding your voice')
+                                      : t('Listening, tap stop when done'),
                                   style: const TextStyle(
                                     fontSize: 13.5,
                                     color: AppColors.primary,
@@ -1197,7 +1197,7 @@ class _FloatingVoiceAssistantState
                         child: TextField(
                           controller: _inputCtrl,
                           decoration: InputDecoration(
-                            hintText: t('Type or tap mic...'),
+                            hintText: t('Type or tap mic'),
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 10,

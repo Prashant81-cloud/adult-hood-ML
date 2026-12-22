@@ -388,6 +388,7 @@ class _WelfareScreenState extends ConsumerState<WelfareScreen> {
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
           initialValue: _uploadDocType,
+          isExpanded: true,
           decoration: const InputDecoration(
             labelText: 'Document type for uploads',
           ),

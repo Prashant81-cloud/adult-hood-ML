@@ -554,6 +554,7 @@ class _IdentityProfileScreenState extends ConsumerState<IdentityProfileScreen> {
                               const SizedBox(height: 12),
                               DropdownButtonFormField<String>(
                                 initialValue: _gender,
+                                isExpanded: true,
                                 decoration: const InputDecoration(
                                   labelText: 'Gender (optional)',
                                 ),

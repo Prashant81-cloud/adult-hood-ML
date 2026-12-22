@@ -217,6 +217,7 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
                   DropdownButtonFormField<String>(
                     key: ValueKey('grv-cat-$_category'),
                     initialValue: _category,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Category'),
                     items: AppConstants.grievanceCategoryLabels.entries
                         .map(
@@ -234,6 +235,7 @@ class _GrievancesScreenState extends ConsumerState<GrievancesScreen> {
                   DropdownButtonFormField<String>(
                     key: ValueKey('grv-prio-$_priority'),
                     initialValue: _priority,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Priority'),
                     items: AppConstants.grievancePriorityLabels.entries
                         .map(

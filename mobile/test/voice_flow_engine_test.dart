@@ -119,7 +119,7 @@ void main() {
       isTrue,
     );
 
-    // Specific trigger pre-fills type and asks for description
+    // Specific trigger pre-fills type + description and jumps straight to addressLabel
     final sos = VoiceFlowEngine.processTurn(
       rawInput: 'SOS emergency I fell down',
       session: const VoiceFlowSession(),
@@ -128,7 +128,7 @@ void main() {
     expect(sos.keepListening, isTrue);
     expect(sos.collapsePanel, isFalse);
     expect(sos.session.activeForm, VoiceFormId.emergency);
-    expect(sos.session.expectedField, 'description');
+    expect(sos.session.expectedField, 'addressLabel');
     expect(
       sos.actions.any((a) =>
           a.kind == VoiceActionKind.navigate &&
@@ -146,18 +146,18 @@ void main() {
           a.value == 'fall_injury'),
       isTrue,
     );
-
-    // Fill description
-    final s2 = VoiceFlowEngine.processTurn(
-      rawInput: 'Slipped near bathroom door',
-      session: sos.session,
+    expect(
+      sos.actions.any((a) =>
+          a.kind == VoiceActionKind.fillField &&
+          a.field == 'description' &&
+          a.value == 'SOS emergency I fell down'),
+      isTrue,
     );
-    expect(s2.session.expectedField, 'addressLabel');
 
     // Fill address/landmark -> highlights red button, collapses popup, never submits
     final s3 = VoiceFlowEngine.processTurn(
       rawInput: 'House 12 Sector 14',
-      session: s2.session,
+      session: sos.session,
     );
     expect(s3.session.awaitingConfirmation, isTrue);
     expect(s3.keepListening, isFalse);
@@ -254,5 +254,96 @@ void main() {
     );
     expect(stop.shouldClose, isTrue);
     expect(stop.keepListening, isFalse);
+  });
+
+  test('Heart attack in Jaipur opens SOS, pre-fills description & location, and never auto-submits', () {
+    final res = VoiceFlowEngine.processTurn(
+      rawInput: 'I am having a heart attack in Jaipur help me',
+      session: const VoiceFlowSession(),
+    );
+    expect(res.handled, isTrue);
+    expect(res.collapsePanel, isTrue);
+    expect(res.keepListening, isFalse);
+    expect(res.reply, contains('112'));
+    expect(res.reply, contains('Jaipur'));
+    expect(
+      res.actions.any((a) =>
+          a.kind == VoiceActionKind.fillField &&
+          a.field == 'emergencyType' &&
+          a.value == 'medical_assistance'),
+      isTrue,
+    );
+    expect(
+      res.actions.any((a) =>
+          a.kind == VoiceActionKind.fillField &&
+          a.field == 'addressLabel' &&
+          a.value == 'Jaipur'),
+      isTrue,
+    );
+    expect(
+      res.actions.any((a) => a.kind == VoiceActionKind.submitForm),
+      isFalse,
+    );
+  });
+
+  test('Hindi and English intent routing avoids cross-module collisions', () {
+    // "मेडिकल सहायता चाहिए" -> Healthcare (NOT Grocery Assistance)
+    final med = VoiceFlowEngine.processTurn(
+      rawInput: 'मेडिकल सहायता चाहिए',
+      session: const VoiceFlowSession(),
+    );
+    expect(med.session.activeForm, VoiceFormId.healthcare);
+
+    // "Report a bank fraud" -> Safety Reports (NOT Grievance)
+    final fraud = VoiceFlowEngine.processTurn(
+      rawInput: 'Report a bank fraud call',
+      session: const VoiceFlowSession(),
+    );
+    expect(fraud.session.activeForm, VoiceFormId.safetyReport);
+
+    // "मेरी पेंशन नहीं आई" -> Grievance (NOT Welfare directory)
+    final pensionIssue = VoiceFlowEngine.processTurn(
+      rawInput: 'मेरी पेंशन नहीं आई',
+      session: const VoiceFlowSession(),
+    );
+    expect(pensionIssue.session.activeForm, VoiceFormId.grievance);
+
+    // "विधवा पेंशन योजना" -> Welfare search 'widow'
+    final scheme = VoiceFlowEngine.processTurn(
+      rawInput: 'विधवा पेंशन योजना',
+      session: const VoiceFlowSession(),
+    );
+    expect(
+      scheme.actions.any((a) =>
+          a.kind == VoiceActionKind.searchWelfare && a.value == 'widow'),
+      isTrue,
+    );
+
+    // "मुझे टैक्सी चाहिए" -> Services transportation_assistance
+    final taxi = VoiceFlowEngine.processTurn(
+      rawInput: 'मुझे टैक्सी चाहिए',
+      session: const VoiceFlowSession(),
+    );
+    expect(taxi.session.activeForm, VoiceFormId.service);
+    expect(
+      taxi.actions.any((a) =>
+          a.kind == VoiceActionKind.fillField &&
+          a.field == 'serviceType' &&
+          a.value == 'transportation_assistance'),
+      isTrue,
+    );
+
+    // "इमरजेंसी फॉर्म खोलो" -> Emergency SOS overlay
+    final hiEmergency = VoiceFlowEngine.processTurn(
+      rawInput: 'इमरजेंसी फॉर्म खोलो',
+      session: const VoiceFlowSession(),
+    );
+    expect(hiEmergency.session.activeForm, VoiceFormId.emergency);
+    expect(
+      hiEmergency.actions.any((a) =>
+          a.kind == VoiceActionKind.navigate &&
+          (a.route?.startsWith('/emergency') ?? false)),
+      isTrue,
+    );
   });
 }

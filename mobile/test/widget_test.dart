@@ -1,5 +1,7 @@
+import 'package:adulthood_senior_mobile/core/i18n/app_translator.dart';
 import 'package:adulthood_senior_mobile/features/onboarding/language_onboarding_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:adulthood_senior_mobile/core/config/app_config.dart';
@@ -28,13 +30,18 @@ void main() {
 
   testWidgets('StatusPill and MessageBanner render labels', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: Column(
-            children: [
-              StatusPill(label: 'Active', tone: PillTone.primary),
-              MessageBanner.success('Saved successfully'),
-            ],
+      ProviderScope(
+        overrides: [
+          activeLanguageProvider.overrideWithValue('en'),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                StatusPill(label: 'Active', tone: PillTone.primary),
+                MessageBanner.success('Saved successfully'),
+              ],
+            ),
           ),
         ),
       ),

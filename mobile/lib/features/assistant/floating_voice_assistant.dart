@@ -10,11 +10,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/i18n/app_translator.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../auth/auth_controller.dart';
 import '../grievances/grievances_screen.dart';
+import '../onboarding/language_onboarding_screen.dart';
 import 'voice_flow_engine.dart';
 import 'voice_navigation_controller.dart';
 
@@ -79,15 +80,21 @@ class _FloatingVoiceAssistantState
   @override
   void initState() {
     super.initState();
-    final pref = ref.read(authControllerProvider).user?.preferredLanguage;
-    _language = pref == 'hi' ? 'hi' : 'en';
-    _flowSession = VoiceFlowSession(language: _language);
+    _language = ref.read(activeLanguageProvider);
+    _flowSession = VoiceFlowSession(language: _language == 'hi' ? 'hi' : 'en');
     _messages = [_welcomeMessage(_language)];
     _initAudio();
 
     _resultSub =
         ref.read(voiceNavigationProvider.notifier).submissionResults.listen(
-      (result) {
+      (result) async {
+        if (!mounted) return;
+        final targetLang = _language;
+        final localized = targetLang == 'en'
+            ? result.message
+            : await ref
+                .read(appTranslatorProvider.notifier)
+                .translateDirect(result.message, targetLang);
         if (!mounted) return;
         setState(() {
           _messages = [
@@ -95,13 +102,13 @@ class _FloatingVoiceAssistantState
             _ChatMessage(
               id: 'res-${DateTime.now().millisecondsSinceEpoch}',
               role: 'assistant',
-              text: result.message,
-              language: _language,
+              text: localized,
+              language: targetLang,
             ),
           ];
         });
         _scrollToBottom();
-        _speak(result.message, _language, listenAfter: false);
+        unawaited(_speak(localized, targetLang, listenAfter: false));
       },
     );
   }
@@ -426,7 +433,11 @@ class _FloatingVoiceAssistantState
       );
 
       final transcript = (data['transcript']?.toString() ?? '').trim();
-      final detectedLang = data['language']?.toString() == 'hi' ? 'hi' : 'en';
+      final detectedRaw = data['language']?.toString().trim() ?? '';
+      final detectedLang =
+          detectedRaw.isNotEmpty ? detectedRaw : _language;
+      final englishMeaning =
+          (data['englishMeaning']?.toString() ?? '').trim();
 
       if (!mounted || _abortedManually) return;
 
@@ -444,7 +455,11 @@ class _FloatingVoiceAssistantState
         _language = detectedLang;
         _isTranscribing = false;
       });
-      await _sendMessage(transcript);
+      await _sendMessage(
+        transcript,
+        languageOverride: detectedLang,
+        englishMeaning: englishMeaning.isNotEmpty ? englishMeaning : null,
+      );
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -524,12 +539,18 @@ class _FloatingVoiceAssistantState
     }
   }
 
-  Future<void> _sendMessage(String raw) async {
+  Future<void> _sendMessage(
+    String raw, {
+    String? languageOverride,
+    String? englishMeaning,
+  }) async {
     final text = raw.trim();
     if (text.isEmpty || _isProcessing) return;
 
+    final String activeLang = languageOverride ?? ref.read(activeLanguageProvider);
     _inputCtrl.clear();
     setState(() {
+      _language = activeLang;
       _error = null;
       _messages = [
         ..._messages,
@@ -537,29 +558,43 @@ class _FloatingVoiceAssistantState
           id: 'u-${DateTime.now().millisecondsSinceEpoch}',
           role: 'user',
           text: text,
-          language: _language,
+          language: activeLang,
         ),
       ];
     });
     _scrollToBottom();
 
-    // 1. Run local zero-key bilingual VoiceFlowEngine FIRST (navigation + live fill)
+    // 1. Run local VoiceFlowEngine FIRST (using englishMeaning when spoken in another Indian language!)
+    final routingText =
+        (englishMeaning != null && activeLang != 'en' && activeLang != 'hi')
+            ? englishMeaning
+            : text;
     final engineResult = VoiceFlowEngine.processTurn(
-      rawInput: text,
+      rawInput: routingText,
       session: _flowSession,
     );
 
     if (engineResult.handled) {
+      // Reply in the EXACT language the user spoke / selected!
+      final targetReplyLang = activeLang;
+      final translatedReply = targetReplyLang == 'en' ||
+              (targetReplyLang == 'hi' && engineResult.language == 'hi')
+          ? engineResult.reply
+          : await ref
+              .read(appTranslatorProvider.notifier)
+              .translateDirect(engineResult.reply, targetReplyLang);
+
+      if (!mounted) return;
       setState(() {
-        _language = engineResult.language;
+        _language = targetReplyLang;
         _flowSession = engineResult.session;
         _messages = [
           ..._messages,
           _ChatMessage(
             id: 'a-${DateTime.now().millisecondsSinceEpoch}',
             role: 'assistant',
-            text: engineResult.reply,
-            language: engineResult.language,
+            text: translatedReply,
+            language: targetReplyLang,
           ),
         ];
       });
@@ -597,8 +632,7 @@ class _FloatingVoiceAssistantState
       }
 
       if (engineResult.shouldClose) {
-        await _speak(engineResult.reply, engineResult.language,
-            listenAfter: false);
+        await _speak(translatedReply, targetReplyLang, listenAfter: false);
         await Future.delayed(const Duration(milliseconds: 600));
         if (mounted) await _closeWidget();
         return;
@@ -608,14 +642,13 @@ class _FloatingVoiceAssistantState
         if (mounted) {
           setState(() => _isOpen = false);
         }
-        await _speak(engineResult.reply, engineResult.language,
-            listenAfter: false);
+        await _speak(translatedReply, targetReplyLang, listenAfter: false);
         return;
       }
 
       await _speak(
-        engineResult.reply,
-        engineResult.language,
+        translatedReply,
+        targetReplyLang,
         listenAfter: engineResult.keepListening,
       );
       return;
@@ -646,7 +679,10 @@ class _FloatingVoiceAssistantState
             'pendingMissingField': _pendingMissingField,
         },
       );
-      final replyLang = data['language']?.toString() == 'hi' ? 'hi' : 'en';
+      final String replyLang =
+          data['language']?.toString().trim().isNotEmpty == true
+              ? data['language'].toString().trim()
+              : activeLang;
       final reply = data['reply']?.toString() ?? '';
       final missing = (data['missingFields'] as List<dynamic>? ?? []);
       final statusResult = data['grievanceStatusResult'] is Map
@@ -706,7 +742,10 @@ class _FloatingVoiceAssistantState
       );
       final g = Map<String, dynamic>.from(data['grievance'] as Map);
       final reply = data['reply']?.toString() ?? '';
-      final lang = data['language']?.toString() == 'hi' ? 'hi' : 'en';
+      final String lang =
+          data['language']?.toString().trim().isNotEmpty == true
+              ? data['language'].toString().trim()
+              : _language;
       if (!mounted) return;
       setState(() {
         _needsConfirmation = false;
@@ -771,6 +810,20 @@ class _FloatingVoiceAssistantState
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
+    ref.listen<String>(activeLanguageProvider, (prev, next) {
+      if (prev != next && mounted) {
+        setState(() {
+          _language = next;
+          if (_messages.length == 1 && _messages.first.id == 'welcome') {
+            _messages = [_welcomeMessage(next)];
+          }
+        });
+      }
+    });
+
+    final appLangMeta = ref.watch(activeLanguageMetaProvider);
     final quickPrompts = _language == 'hi'
         ? const [
             'मुझे पेंशन की समस्या की शिकायत करनी है',
@@ -827,9 +880,7 @@ class _FloatingVoiceAssistantState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              _language == 'hi'
-                                  ? 'AI वॉइस सहायक'
-                                  : 'Voice Navigator',
+                              t('Voice Navigator'),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w700,
@@ -838,20 +889,16 @@ class _FloatingVoiceAssistantState
                             ),
                             Text(
                               _isListening
-                                  ? (_language == 'hi'
-                                      ? 'सुन रहा हूँ...'
-                                      : 'Listening...')
+                                  ? t('Listening...')
                                   : _isTranscribing
-                                      ? (_language == 'hi'
-                                          ? 'आवाज़ समझ रहा हूँ...'
-                                          : 'Transcribing...')
+                                      ? t('Transcribing...')
                                       : _flowSession.isInFlow
                                           ? (_flowSession.awaitingConfirmation
-                                              ? 'Say "Yes" to submit'
-                                              : 'Filling ${_flowSession.expectedField ?? "form"}...')
+                                              ? t('Say "Yes" to submit')
+                                              : t('Filling ${_flowSession.expectedField ?? "form"}...'))
                                           : (_isProcessing
-                                              ? 'Thinking...'
-                                              : 'EN / हिन्दी'),
+                                              ? t('Thinking...')
+                                              : appLangMeta.nativeName),
                               style: const TextStyle(
                                 color: Colors.white70,
                                 fontSize: 11,
@@ -861,19 +908,18 @@ class _FloatingVoiceAssistantState
                         ),
                       ),
                       TextButton(
-                        onPressed: () => setState(() {
-                          _language = _language == 'en' ? 'hi' : 'en';
-                          _flowSession =
-                              _flowSession.copyWith(language: _language);
-                        }),
+                        onPressed: () => showLanguagePickerModal(context, ref),
                         style: TextButton.styleFrom(
                           foregroundColor: Colors.white,
                           minimumSize: const Size(0, 32),
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
                         child: Text(
-                          _language == 'en' ? 'हिं' : 'EN',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          appLangMeta.nativeName,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                       IconButton(
@@ -964,9 +1010,7 @@ class _FloatingVoiceAssistantState
                                       listenAfter: false,
                                     ),
                                     child: Text(
-                                      m.language == 'hi'
-                                          ? 'सुनें 🔊'
-                                          : 'Listen 🔊',
+                                      '${t('Listen')} 🔊',
                                       style: const TextStyle(
                                         fontSize: 11.5,
                                         color: AppColors.primary,
@@ -988,7 +1032,7 @@ class _FloatingVoiceAssistantState
                               .map(
                                 (p) => ActionChip(
                                   label: Text(
-                                    p,
+                                    t(p),
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                   onPressed: _isProcessing
@@ -1027,12 +1071,8 @@ class _FloatingVoiceAssistantState
                               Expanded(
                                 child: Text(
                                   _isTranscribing
-                                      ? (_language == 'hi'
-                                          ? 'आपकी आवाज़ समझ रहा हूँ...'
-                                          : 'Transcribing with AI...')
-                                      : (_language == 'hi'
-                                          ? 'सुन रहा हूँ... बोलकर स्टॉप बटन दबाएँ'
-                                          : 'Listening... tap stop button when done'),
+                                      ? t('Transcribing with AI...')
+                                      : t('Listening... tap stop button when done'),
                                   style: const TextStyle(
                                     fontSize: 13.5,
                                     color: AppColors.primary,
@@ -1157,9 +1197,7 @@ class _FloatingVoiceAssistantState
                         child: TextField(
                           controller: _inputCtrl,
                           decoration: InputDecoration(
-                            hintText: _language == 'hi'
-                                ? 'यहाँ लिखें या बोलें...'
-                                : 'Type or tap mic...',
+                            hintText: t('Type or tap mic...'),
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 10,

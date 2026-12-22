@@ -5,8 +5,35 @@ import '../../core/theme/app_theme.dart';
 import '../auth/auth_controller.dart';
 import 'language_onboarding_controller.dart';
 
+/// Opens the single-select 23-language picker modal anytime from the app.
+Future<void> showLanguagePickerModal(BuildContext context, WidgetRef ref) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: LanguageOnboardingScreen(
+          isModalPicker: true,
+          onDone: () => Navigator.of(context).pop(),
+        ),
+      ),
+    ),
+  );
+}
+
 class LanguageOnboardingScreen extends ConsumerStatefulWidget {
-  const LanguageOnboardingScreen({super.key});
+  const LanguageOnboardingScreen({
+    super.key,
+    this.isModalPicker = false,
+    this.onDone,
+  });
+
+  final bool isModalPicker;
+  final VoidCallback? onDone;
 
   @override
   ConsumerState<LanguageOnboardingScreen> createState() =>
@@ -15,7 +42,7 @@ class LanguageOnboardingScreen extends ConsumerStatefulWidget {
 
 class _LanguageOnboardingScreenState
     extends ConsumerState<LanguageOnboardingScreen> {
-  final Set<String> _selected = {};
+  late String _selectedCode;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   bool _isSaving = false;
@@ -23,8 +50,12 @@ class _LanguageOnboardingScreenState
   @override
   void initState() {
     super.initState();
-    final pref = ref.read(authControllerProvider).user?.preferredLanguage;
-    _selected.add(pref == 'hi' ? 'hi' : 'en');
+    final user = ref.read(authControllerProvider).user;
+    final saved = user != null
+        ? ref.read(languageOnboardingProvider).selectedLanguageFor(user.id)
+        : null;
+    _selectedCode =
+        saved ?? (user?.preferredLanguage == 'hi' ? 'hi' : 'en');
   }
 
   @override
@@ -33,28 +64,27 @@ class _LanguageOnboardingScreenState
     super.dispose();
   }
 
-  void _toggleLanguage(String code) {
-    setState(() {
-      if (_selected.contains(code)) {
-        _selected.remove(code);
-      } else {
-        _selected.add(code);
-      }
-    });
-  }
-
   Future<void> _finish({bool skipped = false}) async {
     if (_isSaving) return;
     final user = ref.read(authControllerProvider).user;
     if (user == null) return;
 
+    if (skipped && widget.isModalPicker) {
+      widget.onDone?.call();
+      return;
+    }
+
     setState(() => _isSaving = true);
-    final codes = skipped
-        ? <String>[user.preferredLanguage == 'hi' ? 'hi' : 'en']
-        : _selected.toList();
+    final code = skipped
+        ? (user.preferredLanguage == 'hi' ? 'hi' : 'en')
+        : _selectedCode;
     await ref
         .read(languageOnboardingProvider.notifier)
-        .completeForUser(user.id, codes);
+        .setLanguageForUser(user.id, code);
+    if (mounted) {
+      setState(() => _isSaving = false);
+      widget.onDone?.call();
+    }
   }
 
   @override
@@ -66,6 +96,8 @@ class _LanguageOnboardingScreenState
           lang.nativeName.toLowerCase().contains(trimmed) ||
           lang.code.toLowerCase().contains(trimmed);
     }).toList();
+
+    final selectedMeta = languageMetaForCode(_selectedCode);
 
     return Scaffold(
       body: Container(
@@ -101,18 +133,20 @@ class _LanguageOnboardingScreenState
                           color: AppColors.primary.withValues(alpha: 0.2),
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.translate_rounded,
                             size: 16,
                             color: AppColors.primary,
                           ),
-                          SizedBox(width: 6),
+                          const SizedBox(width: 6),
                           Text(
-                            'Welcome • First-Time Setup',
-                            style: TextStyle(
+                            widget.isModalPicker
+                                ? 'Switch App Language'
+                                : 'Welcome • First-Time Setup',
+                            style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: AppColors.primary,
@@ -124,7 +158,7 @@ class _LanguageOnboardingScreenState
                     const Spacer(),
                     TextButton(
                       onPressed: _isSaving ? null : () => _finish(skipped: true),
-                      child: const Text('Skip'),
+                      child: Text(widget.isModalPicker ? 'Close' : 'Skip'),
                     ),
                   ],
                 ),
@@ -135,12 +169,12 @@ class _LanguageOnboardingScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Choose your preferred\nlanguages',
+                      'Choose your preferred\nlanguage',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Tick one or more languages you are comfortable with — English, Hindi, and all 22 scheduled languages of India.',
+                      'Select one language — the entire app and voice assistant will switch to it.',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: AppColors.textMuted,
                             height: 1.4,
@@ -151,7 +185,7 @@ class _LanguageOnboardingScreenState
                       controller: _searchCtrl,
                       onChanged: (v) => setState(() => _query = v),
                       decoration: InputDecoration(
-                        hintText: 'Search language (e.g. Tamil, मराठी, Hindi)',
+                        hintText: 'Search language (e.g. Bengali, Tamil, मराठी)',
                         prefixIcon: const Icon(
                           Icons.search_rounded,
                           color: AppColors.textMuted,
@@ -168,25 +202,13 @@ class _LanguageOnboardingScreenState
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Text(
-                          '${_selected.length} selected',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          '• UI preference only',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                      ],
+                    Text(
+                      'Selected: ${selectedMeta.nativeName} (${selectedMeta.name})',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ],
                 ),
@@ -209,11 +231,12 @@ class _LanguageOnboardingScreenState
                         separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final lang = filtered[index];
-                          final isSelected = _selected.contains(lang.code);
+                          final isSelected = _selectedCode == lang.code;
                           return _LanguageChoiceTile(
                             option: lang,
                             selected: isSelected,
-                            onTap: () => _toggleLanguage(lang.code),
+                            onTap: () =>
+                                setState(() => _selectedCode = lang.code),
                           );
                         },
                       ),
@@ -227,46 +250,30 @@ class _LanguageOnboardingScreenState
                   ),
                   boxShadow: AppColors.floatingDockShadow,
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: _selected.isNotEmpty
-                            ? AppColors.flameGradient
-                            : null,
-                        color: _selected.isEmpty
-                            ? AppColors.surfaceMuted
-                            : null,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: ElevatedButton(
-                        onPressed: (_selected.isEmpty || _isSaving)
-                            ? null
-                            : () => _finish(),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.transparent,
-                          disabledBackgroundColor: Colors.transparent,
-                          shadowColor: Colors.transparent,
-                          foregroundColor: Colors.white,
-                          disabledForegroundColor: AppColors.textMuted,
-                          minimumSize: const Size(double.infinity, 56),
-                        ),
-                        child: Text(
-                          _isSaving
-                              ? 'Saving...'
-                              : _selected.isEmpty
-                                  ? 'Select at least 1 language'
-                                  : 'Continue (${_selected.length} selected)',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: AppColors.flameGradient,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: ElevatedButton(
+                    onPressed: _isSaving ? null : () => _finish(),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      disabledBackgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(double.infinity, 56),
+                    ),
+                    child: Text(
+                      _isSaving
+                          ? 'Saving...'
+                          : 'Continue in ${selectedMeta.nativeName}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n/app_translator.dart';
 import '../../core/theme/app_theme.dart';
 import '../assistant/floating_voice_assistant.dart';
 import '../assistant/voice_navigation_controller.dart';
@@ -10,6 +11,7 @@ import '../emergency/emergency_screen.dart';
 import '../grievances/grievances_screen.dart';
 import '../healthcare/healthcare_screen.dart';
 import '../notifications/notifications_sheet.dart';
+import '../onboarding/language_onboarding_screen.dart';
 import '../reports/safety_reports_screen.dart';
 import '../services/services_screen.dart';
 import '../welfare/welfare_screen.dart';
@@ -38,6 +40,8 @@ class _SeniorShellScreenState extends ConsumerState<SeniorShellScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authControllerProvider).user;
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
 
     ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
       if (next.navSeq != prev?.navSeq) {
@@ -79,31 +83,36 @@ class _SeniorShellScreenState extends ConsumerState<SeniorShellScreen> {
         appBar: _showEmergencyOverlay
             ? AppBar(
                 leading: IconButton(
-                  tooltip: 'Back',
+                  tooltip: t('Back'),
                   onPressed: _closeEmergencyOverlay,
                   icon: const Icon(Icons.arrow_back_rounded),
                 ),
-                title: const Text('Emergency SOS'),
+                title: Text(t('Emergency SOS')),
               )
             : _tabIndex == 0
                 ? null
                 : AppBar(
                     title: Text(
-                      switch (_tabIndex) {
+                      t(switch (_tabIndex) {
                         1 => 'Health & Welfare',
                         2 => 'Help & Support',
                         _ => 'Daily Check-in',
-                      },
+                      }),
                     ),
                     actions: [
                       IconButton(
-                        tooltip: 'Digital ID & Profile',
+                        tooltip: t('Change language'),
+                        onPressed: () => showLanguagePickerModal(context, ref),
+                        icon: const Icon(Icons.translate_rounded),
+                      ),
+                      IconButton(
+                        tooltip: t('Digital ID & Profile'),
                         onPressed: () => context.push('/identity-profile'),
                         icon: const Icon(Icons.badge_outlined),
                       ),
                       const NotificationBellButton(),
                       IconButton(
-                        tooltip: 'Sign out',
+                        tooltip: t('Sign out'),
                         onPressed: () =>
                             ref.read(authControllerProvider.notifier).logout(),
                         icon: const Icon(Icons.logout_rounded),
@@ -271,6 +280,8 @@ class _HomeTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     final wellnessAsync = ref.watch(wellnessSummaryProvider);
     final summary = wellnessAsync.value;
     final streak = (summary?['streakDays'] as num?)?.toInt() ?? 0;
@@ -355,9 +366,9 @@ class _HomeTab extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: 3),
-                          const Text(
-                            'Streak',
-                            style: TextStyle(
+                          Text(
+                            t('Streak'),
+                            style: const TextStyle(
                               fontSize: 13.5,
                               color: AppColors.textMuted,
                             ),
@@ -378,9 +389,9 @@ class _HomeTab extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: 3),
-                          const Text(
-                            'Logs',
-                            style: TextStyle(
+                          Text(
+                            t('Logs'),
+                            style: const TextStyle(
                               fontSize: 13.5,
                               color: AppColors.textMuted,
                             ),
@@ -389,10 +400,29 @@ class _HomeTab extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Container(
-                    width: 42,
-                    height: 42,
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      shape: BoxShape.circle,
+                      boxShadow: AppColors.softCardShadow,
+                    ),
+                    child: IconButton(
+                      tooltip: t('Change language'),
+                      onPressed: () => showLanguagePickerModal(context, ref),
+                      icon: const Icon(
+                        Icons.translate_rounded,
+                        size: 19,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 40,
+                    height: 40,
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       shape: BoxShape.circle,
@@ -402,15 +432,15 @@ class _HomeTab extends ConsumerWidget {
                   ),
                   const SizedBox(width: 6),
                   Container(
-                    width: 42,
-                    height: 42,
+                    width: 40,
+                    height: 40,
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       shape: BoxShape.circle,
                       boxShadow: AppColors.softCardShadow,
                     ),
                     child: IconButton(
-                      tooltip: 'Sign out',
+                      tooltip: t('Sign out'),
                       onPressed: () =>
                           ref.read(authControllerProvider.notifier).logout(),
                       icon: const Icon(
@@ -449,9 +479,9 @@ class _HomeTab extends ConsumerWidget {
                     children: [
                       Row(
                         children: [
-                          const Text(
-                            'Daily Care',
-                            style: TextStyle(
+                          Text(
+                            t('Daily Care'),
+                            style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w700,
                               color: AppColors.textPrimary,
@@ -459,7 +489,7 @@ class _HomeTab extends ConsumerWidget {
                           ),
                           const Spacer(),
                           Text(
-                            checkedIn ? 'On Track' : 'Check-in Pending',
+                            t(checkedIn ? 'On Track' : 'Check-in Pending'),
                             style: const TextStyle(
                               fontSize: 12.5,
                               color: AppColors.textMuted,
@@ -497,15 +527,15 @@ class _HomeTab extends ConsumerWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            '0 days',
-                            style: TextStyle(
+                          Text(
+                            t('0 days'),
+                            style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textMuted,
                             ),
                           ),
                           Text(
-                            '$streak day streak',
+                            '$streak ${t('day streak')}',
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
@@ -513,7 +543,7 @@ class _HomeTab extends ConsumerWidget {
                             ),
                           ),
                           Text(
-                            '$checkInsCount total',
+                            '$checkInsCount ${t('total')}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textMuted,
@@ -557,13 +587,13 @@ class _HomeTab extends ConsumerWidget {
               Row(
                 children: [
                   Text(
-                    "Today's Plan",
+                    t("Today's Plan"),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const Spacer(),
                   TextButton(
                     onPressed: () => context.push('/identity-profile'),
-                    child: const Text('Profile'),
+                    child: Text(t('Profile')),
                   ),
                 ],
               ),
@@ -587,9 +617,9 @@ class _HomeTab extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              checkedIn
+                              t(checkedIn
                                   ? 'Daily check-in complete'
-                                  : 'Complete daily check-in',
+                                  : 'Complete daily check-in'),
                               style: const TextStyle(
                                 fontSize: 16.5,
                                 fontWeight: FontWeight.w700,
@@ -599,8 +629,8 @@ class _HomeTab extends ConsumerWidget {
                             const SizedBox(height: 4),
                             Text(
                               checkedIn
-                                  ? 'Keep your $streak day streak alive'
-                                  : 'Takes less than 1 minute today',
+                                  ? '${t('Keep your')} $streak ${t('day streak alive')}'
+                                  : t('Takes less than 1 minute today'),
                               style: const TextStyle(
                                 fontSize: 13,
                                 color: AppColors.textMuted,
@@ -630,7 +660,7 @@ class _HomeTab extends ConsumerWidget {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  checkedIn ? 'Done today' : '4 quick questions',
+                                  t(checkedIn ? 'Done today' : '4 quick questions'),
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: AppColors.textMuted,
@@ -655,16 +685,16 @@ class _HomeTab extends ConsumerWidget {
                 icon: Icons.medical_services_rounded,
                 iconBg: AppColors.infoSoft,
                 iconFg: AppColors.info,
-                title: 'Healthcare & Medicines',
-                subtitle: 'Clinics, home visits & prescriptions',
+                title: t('Healthcare & Medicines'),
+                subtitle: t('Clinics, home visits & prescriptions'),
                 onTap: () => onSelectTab(1),
               ),
               _PlanRow(
                 icon: Icons.check_circle_rounded,
                 iconBg: AppColors.successSoft,
                 iconFg: AppColors.success,
-                title: 'Pension & Welfare',
-                subtitle: 'Govt schemes & eligibility help',
+                title: t('Pension & Welfare'),
+                subtitle: t('Govt schemes & eligibility help'),
                 onTap: () {
                   ref.read(voiceNavigationProvider.notifier).navigateTo(
                         mainTab: 1,
@@ -676,9 +706,9 @@ class _HomeTab extends ConsumerWidget {
                 icon: Icons.handshake_rounded,
                 iconBg: AppColors.flameSoft,
                 iconFg: AppColors.primary,
-                title: 'Assistance Services',
-                subtitle: 'Grocery pickup, rides & companionship',
-                trailingPill: 'Explore',
+                title: t('Assistance Services'),
+                subtitle: t('Grocery pickup, rides & companionship'),
+                trailingPill: t('Explore'),
                 onTap: () {
                   ref.read(voiceNavigationProvider.notifier).navigateTo(
                         mainTab: 2,
@@ -690,8 +720,8 @@ class _HomeTab extends ConsumerWidget {
                 icon: Icons.assignment_rounded,
                 iconBg: AppColors.destructiveSoft,
                 iconFg: AppColors.destructive,
-                title: 'Grievances & Safety',
-                subtitle: 'Report a problem or safety concern',
+                title: t('Grievances & Safety'),
+                subtitle: t('Report a problem or safety concern'),
                 onTap: () {
                   ref.read(voiceNavigationProvider.notifier).navigateTo(
                         mainTab: 2,
@@ -703,8 +733,8 @@ class _HomeTab extends ConsumerWidget {
                 icon: Icons.badge_rounded,
                 iconBg: AppColors.lavenderSoft,
                 iconFg: AppColors.lavender,
-                title: 'Digital ID & Profile',
-                subtitle: 'AHID card, QR code & emergency contact',
+                title: t('Digital ID & Profile'),
+                subtitle: t('AHID card, QR code & emergency contact'),
                 onTap: () => context.push('/identity-profile'),
               ),
 
@@ -854,6 +884,8 @@ class _HealthWelfareTabState extends ConsumerState<_HealthWelfareTab>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
       if (next.navSeq != prev?.navSeq && next.healthSubTabIndex != null) {
         _controller.animateTo(next.healthSubTabIndex!.clamp(0, 1));
@@ -866,9 +898,9 @@ class _HealthWelfareTabState extends ConsumerState<_HealthWelfareTab>
           color: AppColors.background,
           child: TabBar(
             controller: _controller,
-            tabs: const [
-              Tab(text: 'Healthcare & Meds'),
-              Tab(text: 'Pension & Welfare'),
+            tabs: [
+              Tab(text: t('Healthcare & Meds')),
+              Tab(text: t('Pension & Welfare')),
             ],
           ),
         ),
@@ -911,6 +943,8 @@ class _HelpTabState extends ConsumerState<_HelpTab>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
       if (next.navSeq != prev?.navSeq && next.helpSubTabIndex != null) {
         _controller.animateTo(next.helpSubTabIndex!.clamp(0, 2));
@@ -923,10 +957,10 @@ class _HelpTabState extends ConsumerState<_HelpTab>
           color: AppColors.background,
           child: TabBar(
             controller: _controller,
-            tabs: const [
-              Tab(text: 'Services'),
-              Tab(text: 'Grievances'),
-              Tab(text: 'Safety'),
+            tabs: [
+              Tab(text: t('Services')),
+              Tab(text: t('Grievances')),
+              Tab(text: t('Safety')),
             ],
           ),
         ),

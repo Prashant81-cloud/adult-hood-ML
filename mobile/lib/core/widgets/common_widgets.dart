@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../i18n/app_translator.dart';
 import '../theme/app_theme.dart';
 
 enum PillTone { neutral, primary, success, warning, danger, info }
 
-class StatusPill extends StatelessWidget {
+class StatusPill extends ConsumerWidget {
   const StatusPill({
     super.key,
     required this.label,
@@ -15,7 +17,9 @@ class StatusPill extends StatelessWidget {
   final PillTone tone;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     final (bg, fg) = switch (tone) {
       PillTone.primary => (AppColors.primarySoft, AppColors.primary),
       PillTone.success => (AppColors.successSoft, AppColors.success),
@@ -32,14 +36,14 @@ class StatusPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        label,
+        t(label),
         style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700),
       ),
     );
   }
 }
 
-class MessageBanner extends StatelessWidget {
+class MessageBanner extends ConsumerWidget {
   const MessageBanner.error(this.message, {super.key}) : isError = true;
   const MessageBanner.success(this.message, {super.key}) : isError = false;
 
@@ -47,7 +51,9 @@ class MessageBanner extends StatelessWidget {
   final bool isError;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -71,7 +77,7 @@ class MessageBanner extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              message,
+              t(message),
               style: TextStyle(
                 color: isError ? AppColors.destructive : AppColors.success,
                 fontSize: 14,
@@ -85,7 +91,7 @@ class MessageBanner extends StatelessWidget {
   }
 }
 
-class SectionHeader extends StatelessWidget {
+class SectionHeader extends ConsumerWidget {
   const SectionHeader({
     super.key,
     required this.icon,
@@ -100,7 +106,9 @@ class SectionHeader extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -110,10 +118,10 @@ class SectionHeader extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: Theme.of(context).textTheme.titleLarge),
+              Text(t(title), style: Theme.of(context).textTheme.titleLarge),
               if (subtitle != null) ...[
                 const SizedBox(height: 2),
-                Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
+                Text(t(subtitle!), style: Theme.of(context).textTheme.bodySmall),
               ],
             ],
           ),
@@ -124,7 +132,7 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
-class EmptyStateCard extends StatelessWidget {
+class EmptyStateCard extends ConsumerWidget {
   const EmptyStateCard({
     super.key,
     required this.icon,
@@ -137,7 +145,9 @@ class EmptyStateCard extends StatelessWidget {
   final String? subtitle;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -146,14 +156,14 @@ class EmptyStateCard extends StatelessWidget {
             Icon(icon, size: 36, color: AppColors.textMuted),
             const SizedBox(height: 10),
             Text(
-              title,
+              t(title),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             if (subtitle != null) ...[
               const SizedBox(height: 4),
               Text(
-                subtitle!,
+                t(subtitle!),
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -165,13 +175,15 @@ class EmptyStateCard extends StatelessWidget {
   }
 }
 
-class LoadingCard extends StatelessWidget {
+class LoadingCard extends ConsumerWidget {
   const LoadingCard({super.key, this.message = 'Loading...'});
 
   final String message;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -184,7 +196,7 @@ class LoadingCard extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 2.5),
             ),
             const SizedBox(width: 12),
-            Text(message, style: Theme.of(context).textTheme.bodyMedium),
+            Text(t(message), style: Theme.of(context).textTheme.bodyMedium),
           ],
         ),
       ),
@@ -192,13 +204,15 @@ class LoadingCard extends StatelessWidget {
   }
 }
 
-class DisclaimerBox extends StatelessWidget {
+class DisclaimerBox extends ConsumerWidget {
   const DisclaimerBox(this.text, {super.key});
 
   final String text;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -208,7 +222,7 @@ class DisclaimerBox extends StatelessWidget {
         border: Border.all(color: AppColors.border),
       ),
       child: Text(
-        text,
+        t(text),
         style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted),
       ),
     );

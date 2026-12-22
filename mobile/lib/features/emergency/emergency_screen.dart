@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/i18n/app_translator.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -289,6 +290,8 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
   }
 
   Widget _buildContent() {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     final navState = ref.watch(voiceNavigationProvider);
     final activeAlert = _emergencies.cast<Map<String, dynamic>?>().firstWhere(
           (e) => AppConstants.emergencyActiveStatuses.contains(e?['status']),
@@ -341,15 +344,15 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     ),
                   ),
                   icon: const Icon(Icons.sos_rounded, size: 26),
-                  label: const Text(
-                    'Trigger Emergency SOS',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  label: Text(
+                    t('Trigger Emergency SOS'),
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                   ),
                 ),
               ] else ...[
-                  const Text(
-                    'Step 2: Confirm SOS Alert',
-                    style: TextStyle(
+                  Text(
+                    t('Step 2: Confirm SOS Alert'),
+                    style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
                       color: AppColors.destructive,
@@ -364,14 +367,14 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     child: DropdownButtonFormField<String>(
                       key: ValueKey('sos-type-$_emergencyType'),
                       initialValue: _emergencyType,
-                      decoration: const InputDecoration(
-                        labelText: 'Emergency Type',
+                      decoration: InputDecoration(
+                        labelText: t('Emergency Type'),
                       ),
                       items: AppConstants.emergencyTypeLabels.entries
                           .map(
                             (e) => DropdownMenuItem(
                               value: e.key,
-                              child: Text(e.value),
+                              child: Text(t(e.value)),
                             ),
                           )
                           .toList(),
@@ -390,9 +393,9 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                       controller: _descCtrl,
                       focusNode: _descFocus,
                       maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'What happened? (optional)',
-                        hintText: 'e.g., Feeling dizzy, need help walking',
+                      decoration: InputDecoration(
+                        labelText: t('What happened? (optional)'),
+                        hintText: t('e.g., Feeling dizzy, need help walking'),
                       ),
                     ),
                   ),
@@ -412,16 +415,16 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                       Expanded(
                         child: Text(
                           _isLocating
-                              ? 'Capturing GPS location...'
+                              ? t('Capturing GPS location...')
                               : _lat != null
-                                  ? 'GPS ready (${_lat!.toStringAsFixed(4)}, ${_lng!.toStringAsFixed(4)})'
-                                  : 'GPS unavailable — enter a landmark below.',
+                                  ? '${t('GPS ready')} (${_lat!.toStringAsFixed(4)}, ${_lng!.toStringAsFixed(4)})'
+                                  : t('GPS unavailable — enter a landmark below.'),
                           style: const TextStyle(fontSize: 13),
                         ),
                       ),
                       TextButton(
                         onPressed: _isLocating ? null : _captureLocation,
-                        child: const Text('Retry GPS'),
+                        child: Text(t('Retry GPS')),
                       ),
                     ],
                   ),
@@ -434,9 +437,9 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     child: TextField(
                       controller: _manualAddressCtrl,
                       focusNode: _addressFocus,
-                      decoration: const InputDecoration(
-                        labelText: 'Address / Landmark (recommended)',
-                        hintText: 'House no., street, nearby landmark',
+                      decoration: InputDecoration(
+                        labelText: t('Address / Landmark (recommended)'),
+                        hintText: t('House no., street, nearby landmark'),
                       ),
                     ),
                   ),
@@ -454,8 +457,8 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                         icon: const Icon(Icons.send_rounded),
                         label: Text(
                           _isTriggering
-                              ? 'Sending SOS...'
-                              : 'Confirm & Send SOS Alert',
+                              ? t('Sending SOS...')
+                              : t('Confirm & Send SOS Alert'),
                         ),
                       ),
                     ),
@@ -465,7 +468,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     onPressed: _isTriggering
                         ? null
                         : () => setState(() => _showConfirmPanel = false),
-                    child: const Text('Cancel'),
+                    child: Text(t('Cancel')),
                   ),
               ],
             ],

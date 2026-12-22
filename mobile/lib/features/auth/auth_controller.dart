@@ -97,7 +97,7 @@ class AuthController extends Notifier<AuthState> {
         data: {
           'currentPassword': currentPassword,
           'newPassword': newPassword,
-          'confirmNewPassword': confirmPassword,
+          'confirmPassword': confirmPassword,
         },
       );
       final user = AppUser.fromJson(

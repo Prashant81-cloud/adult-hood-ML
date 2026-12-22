@@ -10,15 +10,17 @@ class IndianLanguageOption {
     required this.name,
     required this.nativeName,
     this.isPrimary = false,
+    this.rtl = false,
   });
 
   final String code;
   final String name;
   final String nativeName;
   final bool isPrimary;
+  final bool rtl;
 }
 
-/// English + all 22 Eighth Schedule languages of India (UI selection only).
+/// English + all 22 Eighth Schedule languages of India.
 const List<IndianLanguageOption> kSeniorOnboardingLanguages = [
   IndianLanguageOption(
     code: 'en',
@@ -52,19 +54,32 @@ const List<IndianLanguageOption> kSeniorOnboardingLanguages = [
   IndianLanguageOption(code: 'sd', name: 'Sindhi', nativeName: 'सिन्धी / سنڌي'),
   IndianLanguageOption(code: 'ta', name: 'Tamil', nativeName: 'தமிழ்'),
   IndianLanguageOption(code: 'te', name: 'Telugu', nativeName: 'తెలుగు'),
-  IndianLanguageOption(code: 'ur', name: 'Urdu', nativeName: 'اردو'),
+  IndianLanguageOption(
+    code: 'ur',
+    name: 'Urdu',
+    nativeName: 'اردو',
+    rtl: true,
+  ),
 ];
+
+IndianLanguageOption languageMetaForCode(String code) {
+  return kSeniorOnboardingLanguages.firstWhere(
+    (l) => l.code == code,
+    orElse: () => kSeniorOnboardingLanguages.first,
+  );
+}
 
 class LanguageOnboardingState {
   const LanguageOnboardingState({
     this.isLoaded = false,
-    this.completedByUser = const {},
+    this.selectedByUser = const {},
   });
 
   final bool isLoaded;
-  final Map<String, List<String>> completedByUser;
+  final Map<String, String> selectedByUser;
 
-  bool isCompletedFor(String userId) => completedByUser.containsKey(userId);
+  bool isCompletedFor(String userId) => selectedByUser.containsKey(userId);
+  String? selectedLanguageFor(String userId) => selectedByUser[userId];
 }
 
 class LanguageOnboardingController extends Notifier<LanguageOnboardingState> {
@@ -90,33 +105,38 @@ class LanguageOnboardingController extends Notifier<LanguageOnboardingState> {
       }
       final raw = await file.readAsString();
       final decoded = jsonDecode(raw);
-      final map = <String, List<String>>{};
+      final map = <String, String>{};
       if (decoded is Map) {
         for (final entry in decoded.entries) {
           final key = entry.key.toString();
           final val = entry.value;
-          if (val is List) {
-            map[key] = val.map((e) => e.toString()).toList();
+          if (val is String && val.isNotEmpty) {
+            map[key] = val;
+          } else if (val is List && val.isNotEmpty) {
+            map[key] = val.first.toString();
           }
         }
       }
-      state = LanguageOnboardingState(isLoaded: true, completedByUser: map);
+      state = LanguageOnboardingState(isLoaded: true, selectedByUser: map);
     } catch (_) {
       state = const LanguageOnboardingState(isLoaded: true);
     }
   }
 
-  Future<void> completeForUser(String userId, List<String> codes) async {
-    final nextMap = Map<String, List<String>>.from(state.completedByUser);
-    nextMap[userId] = codes;
-    state = LanguageOnboardingState(isLoaded: true, completedByUser: nextMap);
+  Future<void> setLanguageForUser(String userId, String code) async {
+    final nextMap = Map<String, String>.from(state.selectedByUser);
+    nextMap[userId] = code;
+    state = LanguageOnboardingState(isLoaded: true, selectedByUser: nextMap);
     try {
       final file = await _storageFile();
       await file.writeAsString(jsonEncode(nextMap));
     } catch (_) {
-      // UI-only preference; ignore disk write errors silently.
+      // Ignore disk write errors silently.
     }
   }
+
+  Future<void> completeForUser(String userId, String code) =>
+      setLanguageForUser(userId, code);
 }
 
 final languageOnboardingProvider =

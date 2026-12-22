@@ -60,6 +60,12 @@ export function resolveBhashiniTtsRoute(
   if (/[\u0D00-\u0D7F]/.test(text)) {
     return { language: "ml", serviceId: SERVICE_ID_DRAVIDIAN };
   }
+  if (/[\u0600-\u06FF]/.test(text)) {
+    const lang = normalizedHint === "ks" || normalizedHint === "sd"
+      ? normalizedHint
+      : "ur";
+    return { language: lang, serviceId: SERVICE_ID_INDO_ARYAN };
+  }
 
   return { language: "en", serviceId: SERVICE_ID_MISC };
 }

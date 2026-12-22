@@ -1,7 +1,8 @@
 import { z } from "zod";
 import {
   ASSISTANT_INTENTS,
-  SUPPORTED_LANGUAGES,
+  INDIAN_LANGUAGE_CODES,
+  type IndianLanguageCode,
 } from "../constants/index.js";
 import {
   createGrievanceSchema,
@@ -10,6 +11,8 @@ import {
 } from "./grievance.js";
 
 export const assistantIntentSchema = z.enum(ASSISTANT_INTENTS);
+
+export const indianLanguageCodeSchema = z.enum(INDIAN_LANGUAGE_CODES);
 
 export const assistantGrievanceDraftSchema = z.object({
   title: z.string().trim().max(150).optional(),
@@ -25,7 +28,7 @@ export const assistantTurnRequestSchema = z.object({
     .trim()
     .min(1, "Please enter or speak a message")
     .max(2000, "Message must be at most 2000 characters"),
-  preferredLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+  preferredLanguage: indianLanguageCodeSchema.optional(),
   history: z
     .array(
       z.object({
@@ -43,7 +46,7 @@ export const assistantTurnRequestSchema = z.object({
 
 export const assistantConfirmRequestSchema = z.object({
   draft: createGrievanceSchema,
-  language: z.enum(SUPPORTED_LANGUAGES).default("en"),
+  language: indianLanguageCodeSchema.default("en"),
 });
 
 export const assistantTranscribeRequestSchema = z.object({
@@ -60,12 +63,13 @@ export const assistantTranscribeRequestSchema = z.object({
       "audio/mpeg",
     ])
     .default("audio/m4a"),
-  preferredLanguage: z.enum(SUPPORTED_LANGUAGES).optional(),
+  preferredLanguage: indianLanguageCodeSchema.optional(),
 });
 
 export interface AssistantTranscribeResponseData {
   transcript: string;
-  language: "en" | "hi";
+  language: IndianLanguageCode;
+  englishMeaning?: string;
   providerMode: "llm" | "fallback";
 }
 
@@ -87,6 +91,21 @@ export interface AssistantTtsResponseData {
   providerMode: "bhashini";
 }
 
+export const assistantTranslateRequestSchema = z.object({
+  targetLanguage: indianLanguageCodeSchema,
+  sourceLanguage: indianLanguageCodeSchema.optional(),
+  texts: z
+    .array(z.string().max(1500))
+    .min(1, "At least one text is required")
+    .max(80, "Maximum 80 texts per batch"),
+});
+
+export interface AssistantTranslateResponseData {
+  targetLanguage: IndianLanguageCode;
+  translations: string[];
+  providerMode: "bhashini" | "llm" | "identity";
+}
+
 export type AssistantTurnRequest = z.infer<typeof assistantTurnRequestSchema>;
 export type AssistantConfirmRequest = z.infer<
   typeof assistantConfirmRequestSchema
@@ -95,3 +114,6 @@ export type AssistantTranscribeRequest = z.infer<
   typeof assistantTranscribeRequestSchema
 >;
 export type AssistantTtsRequest = z.infer<typeof assistantTtsRequestSchema>;
+export type AssistantTranslateRequest = z.infer<
+  typeof assistantTranslateRequestSchema
+>;

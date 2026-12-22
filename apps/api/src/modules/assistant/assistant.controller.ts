@@ -5,6 +5,8 @@ import type {
   AssistantConfirmResponseData,
   AssistantTranscribeRequest,
   AssistantTranscribeResponseData,
+  AssistantTranslateRequest,
+  AssistantTranslateResponseData,
   AssistantTtsRequest,
   AssistantTtsResponseData,
   AssistantTurnRequest,
@@ -15,6 +17,7 @@ import {
   processAssistantTurn,
   synthesizeAssistantSpeech,
   transcribeAssistantAudio,
+  translateAssistantTexts,
 } from "./assistant.service.js";
 
 export async function assistantTurnHandler(
@@ -89,6 +92,26 @@ export async function assistantTtsHandler(
       req.user!
     );
     const payload: ApiSuccessResponse<AssistantTtsResponseData> = {
+      success: true,
+      data,
+    };
+    res.status(200).json(payload);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function assistantTranslateHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const data = await translateAssistantTexts(
+      req.body as AssistantTranslateRequest,
+      req.user!
+    );
+    const payload: ApiSuccessResponse<AssistantTranslateResponseData> = {
       success: true,
       data,
     };

@@ -22,6 +22,11 @@ import { Button } from "@/components/ui/button";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { FloatingVoiceAssistant } from "@/components/assistant/floating-voice-assistant";
 import {
+  SeniorLanguageOnboarding,
+  SeniorLanguagePickerButton,
+  SeniorLanguageProvider,
+} from "@/components/onboarding/senior-language-onboarding";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -167,7 +172,7 @@ export function PortalShell({
     );
   }
 
-  return (
+  const content = (
     <div className="flex flex-1 flex-col">
       <header className="sticky top-0 z-30 border-b border-border/80 bg-[#fbf8f3]/85 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-6 py-3.5">
@@ -196,14 +201,17 @@ export function PortalShell({
               {user.name}
             </span>
             {portalRole === "senior" ? (
-              <Link
-                href="/senior/identity-profile"
-                className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-[0_2px_8px_rgba(92,64,38,0.04)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              >
-                <IdCard className="h-4 w-4 text-primary" />
-                <span className="hidden sm:inline">Digital ID &amp; Profile</span>
-                <span className="sm:hidden">ID &amp; Profile</span>
-              </Link>
+              <>
+                <SeniorLanguagePickerButton />
+                <Link
+                  href="/senior/identity-profile"
+                  className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-[0_2px_8px_rgba(92,64,38,0.04)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <IdCard className="h-4 w-4 text-primary" />
+                  <span className="hidden sm:inline">Digital ID &amp; Profile</span>
+                  <span className="sm:hidden">ID &amp; Profile</span>
+                </Link>
+              </>
             ) : null}
             <NotificationBell />
             <Button
@@ -315,7 +323,18 @@ export function PortalShell({
         )}
       </main>
 
-      {portalRole === "senior" ? <FloatingVoiceAssistant /> : null}
+      {portalRole === "senior" ? (
+        <>
+          <SeniorLanguageOnboarding />
+          <FloatingVoiceAssistant />
+        </>
+      ) : null}
     </div>
   );
+
+  if (portalRole === "senior") {
+    return <SeniorLanguageProvider>{content}</SeniorLanguageProvider>;
+  }
+
+  return content;
 }

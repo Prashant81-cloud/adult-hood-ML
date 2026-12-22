@@ -1,4 +1,4 @@
-import type { SupportedLanguage } from "@adulthood/shared";
+import type { IndianLanguageCode, SupportedLanguage } from "@adulthood/shared";
 
 const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
 
@@ -81,4 +81,47 @@ export function detectLanguage(
   }
 
   return "en";
+}
+
+export function detectIndianLanguage(
+  text: string,
+  hint?: IndianLanguageCode
+): IndianLanguageCode {
+  if (/[\u0980-\u09FF]/.test(text)) {
+    return hint === "as" || hint === "mni" ? hint : "bn";
+  }
+  if (/[\u0A00-\u0A7F]/.test(text)) return "pa";
+  if (/[\u0A80-\u0AFF]/.test(text)) return "gu";
+  if (/[\u0B00-\u0B7F]/.test(text)) return "or";
+  if (/[\u0B80-\u0BFF]/.test(text)) return "ta";
+  if (/[\u0C00-\u0C7F]/.test(text)) return "te";
+  if (/[\u0C80-\u0CFF]/.test(text)) return "kn";
+  if (/[\u0D00-\u0D7F]/.test(text)) return "ml";
+  if (/[\u1C50-\u1C7F]/.test(text)) return "sat";
+  if (/[\u0600-\u06FF]/.test(text)) {
+    return hint === "ks" || hint === "sd" ? hint : "ur";
+  }
+  if (DEVANAGARI_REGEX.test(text)) {
+    if (
+      hint === "mr" ||
+      hint === "ne" ||
+      hint === "sa" ||
+      hint === "mai" ||
+      hint === "kok" ||
+      hint === "doi" ||
+      hint === "brx" ||
+      hint === "ks" ||
+      hint === "sd"
+    ) {
+      return hint;
+    }
+    return "hi";
+  }
+
+  const fallbackHint: SupportedLanguage | undefined =
+    hint === "hi" ? "hi" : hint === "en" ? "en" : undefined;
+  const enOrHi = detectLanguage(text, fallbackHint);
+  if (enOrHi === "hi") return "hi";
+
+  return hint ?? "en";
 }

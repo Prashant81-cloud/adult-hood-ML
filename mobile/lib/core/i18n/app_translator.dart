@@ -57,6 +57,7 @@ class AppTranslatorController extends Notifier<AppTranslatorState> {
   final Map<String, Map<String, String>> _cache = {};
   final Set<String> _pending = {};
   final Set<String> _inFlight = {};
+  final Map<String, DateTime> _failedUntil = {};
   Timer? _flushTimer;
   bool _cacheLoaded = false;
 
@@ -129,6 +130,10 @@ class AppTranslatorController extends Notifier<AppTranslatorState> {
     }
 
     final flightKey = '$lang::$trimmed';
+    final cooldownUntil = _failedUntil[flightKey];
+    if (cooldownUntil != null && DateTime.now().isBefore(cooldownUntil)) {
+      return text;
+    }
     if (!_inFlight.contains(flightKey)) {
       _pending.add(trimmed);
       _scheduleFlush(lang);
@@ -162,6 +167,7 @@ class AppTranslatorController extends Notifier<AppTranslatorState> {
       isTranslating: true,
     );
 
+    var changed = false;
     try {
       final data = await ref.read(apiClientProvider).post(
         '/api/assistant/translate',
@@ -174,19 +180,25 @@ class AppTranslatorController extends Notifier<AppTranslatorState> {
 
       final translations = (data['translations'] as List<dynamic>? ?? []);
       final langCache = _cache.putIfAbsent(lang, () => <String, String>{});
-      var changed = false;
       for (var i = 0; i < batch.length && i < translations.length; i++) {
         final translated = translations[i]?.toString().trim() ?? '';
         if (translated.isNotEmpty) {
           langCache[batch[i]] = translated;
-          changed = true;
+          _failedUntil.remove('$lang::${batch[i]}');
+          if (translated != batch[i]) {
+            changed = true;
+          }
         }
       }
       if (changed) {
         unawaited(_saveCache());
       }
     } catch (_) {
-      // Keep original text if translation API is unreachable.
+      // Back off for 30s on failure so we never hammer an offline/missing endpoint.
+      final retryAt = DateTime.now().add(const Duration(seconds: 30));
+      for (final s in batch) {
+        _failedUntil['$lang::$s'] = retryAt;
+      }
     } finally {
       for (final s in batch) {
         _inFlight.remove('$lang::$s');
@@ -194,7 +206,7 @@ class AppTranslatorController extends Notifier<AppTranslatorState> {
       if (state.language == lang) {
         state = AppTranslatorState(
           language: state.language,
-          version: state.version + 1,
+          version: changed ? state.version + 1 : state.version,
           isTranslating: _inFlight.isNotEmpty,
         );
       }

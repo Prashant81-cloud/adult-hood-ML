@@ -6,12 +6,13 @@ import {
   type AssistantMissingField,
   type AssistantTranscribeRequest,
   type AssistantTranscribeResponseData,
-  type AssistantTtsRequest,
-  type AssistantTtsResponseData,
+  type AssistantTranslateRequest,
+  type AssistantTranslateResponseData,
   type AssistantTurnRequest,
   type AssistantTurnResponseData,
   type Grievance,
   type GrievanceStatus,
+  type IndianLanguageCode,
   type PublicUser,
   type SupportedLanguage,
 } from "@adulthood/shared";
@@ -22,12 +23,13 @@ import {
 } from "../grievance/grievance.service.js";
 import { synthesizeSpeechWithBhashini } from "./bhashini.tts.js";
 import { runDeterministicFallback } from "./fallback.provider.js";
-import { detectLanguage } from "./language.util.js";
+import { detectIndianLanguage } from "./language.util.js";
 import {
   createConfiguredLlmProvider,
   transcribeAudioWithGemini,
   type StructuredLlmOutput,
 } from "./llm.provider.js";
+import { translateTexts } from "./translation.service.js";
 import { assertConsentPermitted } from "../privacy/privacy.service.js";
 
 const STATUS_LABELS_HI: Record<GrievanceStatus, string> = {
@@ -104,7 +106,7 @@ export async function processAssistantTurn(
 ): Promise<AssistantTurnResponseData> {
   await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
 
-  const detectedLanguage = detectLanguage(
+  const detectedLanguage = detectIndianLanguage(
     input.message,
     input.preferredLanguage
   );
@@ -133,27 +135,40 @@ export async function processAssistantTurn(
     structured = runDeterministicFallback(llmTurnInput);
   }
 
-  const language = structured.language;
+  const language: IndianLanguageCode =
+    providerMode === "llm" ? structured.language : detectedLanguage;
   const draft = sanitizeDraft(structured.draft);
   const missingFields = computeMissing(draft);
   const needsConfirmation =
     structured.intent === "register_grievance" && missingFields.length === 0;
 
   let reply = structured.reply;
+  let summary = needsConfirmation ? (structured.summary ?? null) : null;
   let grievanceStatusResult: Grievance | null = null;
+
+  // If deterministic fallback answered in English while target language is another Indian language, translate it.
+  if (providerMode === "fallback" && language !== "en" && language !== "hi") {
+    const toTranslate = summary ? [reply, summary] : [reply];
+    const translated = await translateTexts(toTranslate, language, "en");
+    reply = translated.translations[0] ?? reply;
+    if (summary) {
+      summary = translated.translations[1] ?? summary;
+    }
+  }
 
   // Controlled backend tool execution for checking grievance status
   if (structured.intent === "check_status") {
+    const statusLang: SupportedLanguage = language === "hi" ? "hi" : "en";
     if (structured.trackingId) {
       try {
         grievanceStatusResult = await getGrievanceByTrackingId(
           structured.trackingId,
           seniorUser
         );
-        reply = formatStatusExplanation(grievanceStatusResult, language);
+        reply = formatStatusExplanation(grievanceStatusResult, statusLang);
       } catch {
         reply =
-          language === "hi"
+          statusLang === "hi"
             ? `मुझे आपके खाते में ट्रैकिंग आईडी ${structured.trackingId} वाली कोई शिकायत नहीं मिली। कृपया आईडी दोबारा जाँचें।`
             : `I could not find a grievance with tracking ID ${structured.trackingId} under your account. Please double-check the tracking ID.`;
       }
@@ -161,13 +176,17 @@ export async function processAssistantTurn(
       const { grievances } = await listGrievances(seniorUser, {});
       if (grievances.length > 0) {
         grievanceStatusResult = grievances[0];
-        reply = formatStatusExplanation(grievanceStatusResult, language);
+        reply = formatStatusExplanation(grievanceStatusResult, statusLang);
       } else {
         reply =
-          language === "hi"
+          statusLang === "hi"
             ? "आपके खाते में अभी कोई शिकायत दर्ज नहीं है। यदि आप नई शिकायत दर्ज करना चाहते हैं, तो कृपया अपनी समस्या बताएँ।"
             : "You do not have any grievances registered yet. If you would like to file one, please tell me what help you need.";
       }
+    }
+    if (language !== "en" && language !== "hi") {
+      const translated = await translateTexts([reply], language, "en");
+      reply = translated.translations[0] ?? reply;
     }
   }
 
@@ -179,7 +198,7 @@ export async function processAssistantTurn(
     draft,
     missingFields,
     needsConfirmation,
-    summary: needsConfirmation ? (structured.summary ?? null) : null,
+    summary,
     grievanceStatusResult,
   };
 }
@@ -190,10 +209,15 @@ export async function confirmAssistantGrievance(
 ): Promise<AssistantConfirmResponseData> {
   const grievance = await createGrievance(input.draft, seniorUser);
 
-  const reply =
+  let reply =
     input.language === "hi"
       ? `आपकी शिकायत सफलतापूर्वक दर्ज हो गई है। आपका ट्रैकिंग आईडी ${grievance.trackingId} है। आप इसे कभी भी ट्रैक कर सकते हैं।`
       : `Your grievance has been registered successfully. Your tracking ID is ${grievance.trackingId}. You can use it anytime to track updates.`;
+
+  if (input.language !== "en" && input.language !== "hi") {
+    const translated = await translateTexts([reply], input.language, "en");
+    reply = translated.translations[0] ?? reply;
+  }
 
   return {
     grievance,
@@ -217,14 +241,25 @@ export async function transcribeAssistantAudio(
   return {
     transcript: result.transcript,
     language: result.language,
+    englishMeaning: result.englishMeaning,
     providerMode: "llm",
   };
 }
 
 export async function synthesizeAssistantSpeech(
-  input: AssistantTtsRequest,
+  input: {
+    text: string;
+    language?: string;
+    gender?: "female" | "male";
+  },
   seniorUser: PublicUser
-): Promise<AssistantTtsResponseData> {
+): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  language: string;
+  serviceId: string;
+  providerMode: "bhashini";
+}> {
   await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
 
   const result = await synthesizeSpeechWithBhashini({
@@ -239,5 +274,24 @@ export async function synthesizeAssistantSpeech(
     language: result.language,
     serviceId: result.serviceId,
     providerMode: "bhashini",
+  };
+}
+
+export async function translateAssistantTexts(
+  input: AssistantTranslateRequest,
+  seniorUser: PublicUser
+): Promise<AssistantTranslateResponseData> {
+  await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
+
+  const result = await translateTexts(
+    input.texts,
+    input.targetLanguage,
+    input.sourceLanguage ?? "en"
+  );
+
+  return {
+    targetLanguage: input.targetLanguage,
+    translations: result.translations,
+    providerMode: result.providerMode,
   };
 }

@@ -2,13 +2,13 @@ import {
   ASSISTANT_INTENTS,
   ASSISTANT_MISSING_FIELDS,
   ASSISTANT_MODES,
+  type IndianLanguageCode,
 } from "../constants/assistant.js";
 import type {
   Grievance,
   GrievanceCategory,
   GrievancePriority,
 } from "./grievance.js";
-import type { SupportedLanguage } from "./index.js";
 
 export type AssistantIntent = (typeof ASSISTANT_INTENTS)[number];
 export type AssistantProviderMode = (typeof ASSISTANT_MODES)[number];
@@ -29,7 +29,7 @@ export interface AssistantHistoryTurn {
 
 export interface AssistantTurnResponseData {
   reply: string;
-  language: SupportedLanguage;
+  language: IndianLanguageCode;
   intent: AssistantIntent;
   providerMode: AssistantProviderMode;
   draft: AssistantGrievanceDraft;
@@ -42,5 +42,5 @@ export interface AssistantTurnResponseData {
 export interface AssistantConfirmResponseData {
   grievance: Grievance;
   reply: string;
-  language: SupportedLanguage;
+  language: IndianLanguageCode;
 }

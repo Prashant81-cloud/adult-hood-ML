@@ -1,5 +1,4 @@
 import { RolePortalPage } from "@/components/auth/role-portal-page";
-import { SeniorLanguageOnboarding } from "@/components/onboarding/senior-language-onboarding";
 import { SeniorWelfareWorkspace } from "@/components/welfare/senior-welfare-workspace";
 import { SeniorHealthcareWorkspace } from "@/components/healthcare/senior-healthcare-workspace";
 import { SeniorSafetyReportsWorkspace } from "@/components/community/senior-safety-reports-workspace";
@@ -15,7 +14,6 @@ export default function SeniorPortalPage() {
       title="Senior Citizen Portal"
       subtitle="Daily wellness, emergency SOS, AI voice support, assistance services, confidential safety reporting, and grievances."
     >
-      <SeniorLanguageOnboarding />
       <div className="space-y-10">
         <SeniorEmergencyWorkspace />
         <SeniorWelfareWorkspace />

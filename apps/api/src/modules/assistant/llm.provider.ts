@@ -3,17 +3,18 @@ import {
   ASSISTANT_INTENTS,
   GRIEVANCE_CATEGORIES,
   GRIEVANCE_PRIORITIES,
-  SUPPORTED_LANGUAGES,
+  INDIAN_LANGUAGE_CODES,
+  INDIAN_LANGUAGE_NAMES,
   type AssistantGrievanceDraft,
   type AssistantHistoryTurn,
   type AssistantMissingField,
-  type SupportedLanguage,
+  type IndianLanguageCode,
 } from "@adulthood/shared";
 import { env } from "../../config/env.js";
 
 export const structuredLlmOutputSchema = z.object({
   intent: z.enum(ASSISTANT_INTENTS),
-  language: z.enum(SUPPORTED_LANGUAGES),
+  language: z.enum(INDIAN_LANGUAGE_CODES),
   reply: z.string().trim().min(1),
   trackingId: z.string().trim().optional().nullable(),
   draft: z
@@ -36,7 +37,7 @@ export type StructuredLlmOutput = z.infer<typeof structuredLlmOutputSchema>;
 
 export interface LlmTurnInput {
   message: string;
-  detectedLanguage: SupportedLanguage;
+  detectedLanguage: IndianLanguageCode;
   history: AssistantHistoryTurn[];
   draft: AssistantGrievanceDraft;
   pendingMissingField?: AssistantMissingField;
@@ -51,8 +52,8 @@ const SYSTEM_PROMPT = `You are the adultHOOD Senior Citizen Voice Assistant.
 You must respond ONLY with a single valid JSON object matching this schema:
 {
   "intent": "register_grievance" | "check_status" | "assistance_guide" | "general_help",
-  "language": "en" | "hi",
-  "reply": string (warm, clear, concise senior-friendly response in the target language; Hindi should use Devanagari script),
+  "language": one of ${INDIAN_LANGUAGE_CODES.map((c) => `"${c}"`).join(" | ")},
+  "reply": string (warm, clear, concise senior-friendly response written strictly in the targetLanguage using its standard native script; for English use clear simple English),
   "trackingId": string | null (extract GRV-YYYYMMDD-XXXXXX if mentioned),
   "draft": {
     "title": string | null,
@@ -66,6 +67,11 @@ You must respond ONLY with a single valid JSON object matching this schema:
   "summary": string | null
 }
 
+Language rules:
+- Always match the language the user just spoke or wrote in ("targetLanguage" is provided as a hint, e.g. bn=Bengali, ta=Tamil, mr=Marathi, gu=Gujarati, hi=Hindi, te=Telugu, kn=Kannada, ml=Malayalam, pa=Punjabi, or=Odia, as=Assamese, ur=Urdu, etc.).
+- Write "reply" and "summary" strictly in that language's native script. Never switch back to English unless the user spoke English.
+- Keep tracking IDs (GRV-...), phone numbers, and emergency numbers (112, 108) unchanged.
+
 Safety & behavioral rules:
 1. NEVER claim a grievance has already been submitted or registered; only the backend after explicit user confirmation does that.
 2. NEVER invent emergency dispatches, ambulance bookings, or tracking IDs. If the user describes a medical/life emergency, instruct them to call local emergency services (112 or 108) immediately.
@@ -77,6 +83,7 @@ Safety & behavioral rules:
 function buildUserPrompt(input: LlmTurnInput): string {
   return JSON.stringify({
     targetLanguage: input.detectedLanguage,
+    targetLanguageName: INDIAN_LANGUAGE_NAMES[input.detectedLanguage],
     pendingMissingField: input.pendingMissingField ?? null,
     existingDraft: input.draft,
     recentHistory: input.history.slice(-6),
@@ -191,26 +198,30 @@ class OpenAIAssistantProvider implements AssistantLlmProvider {
 export interface TranscribeAudioInput {
   audioBase64: string;
   mimeType: string;
-  preferredLanguage?: SupportedLanguage;
+  preferredLanguage?: IndianLanguageCode;
 }
 
 export interface TranscribeAudioResult {
   transcript: string;
-  language: SupportedLanguage;
+  language: IndianLanguageCode;
+  englishMeaning?: string;
 }
 
 const TRANSCRIBE_SYSTEM_PROMPT = `You are a highly accurate speech-to-text transcriber for an Indian senior citizen assistance app (adultHOOD).
-The speaker may speak English, Hindi, or mixed Hinglish (often with Indian accents, pauses, or slow speech).
+The speaker may speak ANY of the 22 scheduled Indian languages, English, or mixed Hinglish (often with Indian accents, pauses, or slow speech).
+Supported language codes: ${INDIAN_LANGUAGE_CODES.join(", ")}.
 Return ONLY a single valid JSON object:
 {
   "transcript": string,
-  "language": "en" | "hi"
+  "language": one of the supported language codes above (matching the ACTUAL language spoken by the speaker, NOT blindly copying the hint),
+  "englishMeaning": string (concise plain English translation of what the speaker said if language != "en"; otherwise same as transcript)
 }
 Rules:
-1. Transcribe faithfully what the speaker actually said. Do not answer their question and do not invent words.
-2. Preserve exact numbers, phone digits, street/sector names (e.g., "Sector 18"), tracking IDs (e.g., "GRV-..."), and medicine names in clear Latin script where spoken in English.
-3. If the speaker speaks mainly Hindi, transcribe clearly in Hinglish or Devanagari (keep "language": "hi"). If mainly English, use English ("language": "en").
-4. If the audio is silent or unintelligible, return { "transcript": "", "language": "en" }.`;
+1. Transcribe faithfully what the speaker actually said in the natural script of the spoken language (e.g. Bengali in বাংলা, Tamil in தமிழ், Marathi/Hindi in Devanagari, Urdu in اردو, English in Latin script).
+2. Do not answer their question and do not invent words.
+3. Preserve exact numbers, phone digits, street/sector names (e.g., "Sector 18"), tracking IDs (e.g., "GRV-..."), and medicine names clearly.
+4. If the audio is mainly Hinglish (Hindi + English words mixed), return "language": "hi".
+5. If the audio is silent or unintelligible, return { "transcript": "", "language": "en", "englishMeaning": "" }.`;
 
 export async function transcribeAudioWithGemini(
   input: TranscribeAudioInput
@@ -289,13 +300,15 @@ export async function transcribeAudioWithGemini(
   const parsed = z
     .object({
       transcript: z.string().trim().max(2000),
-      language: z.enum(SUPPORTED_LANGUAGES).default(input.preferredLanguage ?? "en"),
+      language: z.enum(INDIAN_LANGUAGE_CODES).default(input.preferredLanguage ?? "en"),
+      englishMeaning: z.string().trim().max(2000).optional(),
     })
     .parse(JSON.parse(cleaned));
 
   return {
     transcript: parsed.transcript,
     language: parsed.language,
+    englishMeaning: parsed.englishMeaning || parsed.transcript,
   };
 }
 

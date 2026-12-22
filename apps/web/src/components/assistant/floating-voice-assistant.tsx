@@ -17,6 +17,7 @@ import {
 import {
   GRIEVANCE_CATEGORY_LABELS,
   GRIEVANCE_PRIORITY_LABELS,
+  INDIAN_LANGUAGES,
   type AssistantConfirmResponseData,
   type AssistantGrievanceDraft,
   type AssistantHistoryTurn,
@@ -25,10 +26,10 @@ import {
   type AssistantTtsResponseData,
   type AssistantTurnResponseData,
   type Grievance,
-  type SupportedLanguage,
+  type IndianLanguageCode,
 } from "@adulthood/shared";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
-import { useAuth } from "@/components/auth/auth-provider";
+import { useSeniorLanguage } from "@/components/onboarding/senior-language-onboarding";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,7 +41,7 @@ interface ChatEntry {
   id: string;
   role: "user" | "assistant";
   text: string;
-  language: SupportedLanguage;
+  language: IndianLanguageCode;
   providerMode?: "llm" | "fallback";
   grievanceStatusResult?: Grievance | null;
 }
@@ -95,7 +96,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 const subscribeNoop = () => () => {};
 
-const QUICK_PROMPTS: Record<SupportedLanguage, string[]> = {
+const QUICK_PROMPTS: Record<"en" | "hi", string[]> = {
   en: [
     "What help can you give?",
     "Medicine delivery in Sector 14",
@@ -108,7 +109,7 @@ const QUICK_PROMPTS: Record<SupportedLanguage, string[]> = {
   ],
 };
 
-function createWelcomeMessage(lang: SupportedLanguage): ChatEntry {
+function createWelcomeMessage(lang: IndianLanguageCode): ChatEntry {
   return {
     id: "welcome-msg",
     role: "assistant",
@@ -116,16 +117,19 @@ function createWelcomeMessage(lang: SupportedLanguage): ChatEntry {
     text:
       lang === "hi"
         ? "नमस्ते! मैं आपका adultHOOD वॉइस सहायक हूँ। बोलकर या लिखकर शिकायत दर्ज करें या स्थिति पूछें।"
-        : "Hello! I am your adultHOOD Voice Assistant. Speak or type to file a grievance, check status, or ask for help.",
+        : "Hello! I am your adultHOOD Voice Assistant. Speak in any Indian language or type to file a grievance, check status, or ask for help.",
   };
 }
 
 export function FloatingVoiceAssistant() {
-  const { user } = useAuth();
-  const initialLang: SupportedLanguage = user?.preferredLanguage ?? "en";
+  const { language: appLanguage, openPicker } = useSeniorLanguage();
 
   const [isOpen, setIsOpen] = React.useState(false);
-  const [language, setLanguage] = React.useState<SupportedLanguage>(initialLang);
+  const [spokenLanguage, setSpokenLanguage] =
+    React.useState<IndianLanguageCode | null>(null);
+  const language: IndianLanguageCode = spokenLanguage ?? appLanguage;
+  const langMeta =
+    INDIAN_LANGUAGES.find((l) => l.code === language) ?? INDIAN_LANGUAGES[0];
   const recorderSupported = React.useSyncExternalStore(
     subscribeNoop,
     () =>
@@ -151,7 +155,7 @@ export function FloatingVoiceAssistant() {
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
 
   const [messages, setMessages] = React.useState<ChatEntry[]>(() => [
-    createWelcomeMessage(initialLang),
+    createWelcomeMessage(appLanguage),
   ]);
   const [draft, setDraft] = React.useState<AssistantGrievanceDraft>({});
   const [pendingMissingField, setPendingMissingField] = React.useState<
@@ -253,23 +257,23 @@ export function FloatingVoiceAssistant() {
   }, [isOpen, closeWidget]);
 
   const speakWithBrowserFallback = React.useCallback(
-    (text: string, targetLang: SupportedLanguage) => {
+    (text: string, targetLang: IndianLanguageCode) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         return;
       }
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = targetLang === "hi" ? "hi-IN" : "en-IN";
+        utterance.lang = targetLang === "en" ? "en-IN" : `${targetLang}-IN`;
         utterance.rate = 0.95;
 
         const voices = window.speechSynthesis.getVoices();
         const matchingVoice =
           voices.find((v) =>
-            v.lang.toLowerCase().startsWith(targetLang === "hi" ? "hi" : "en-in")
+            v.lang.toLowerCase().startsWith(`${targetLang}-in`)
           ) ??
           voices.find((v) =>
-            v.lang.toLowerCase().startsWith(targetLang === "hi" ? "hi" : "en")
+            v.lang.toLowerCase().startsWith(targetLang)
           );
         if (matchingVoice) {
           utterance.voice = matchingVoice;
@@ -284,7 +288,7 @@ export function FloatingVoiceAssistant() {
   );
 
   const speakText = React.useCallback(
-    (text: string, targetLang: SupportedLanguage) => {
+    (text: string, targetLang: IndianLanguageCode) => {
       if (!voiceEnabled || typeof window === "undefined") return;
       const trimmed = text.trim();
       if (!trimmed) return;
@@ -333,7 +337,7 @@ export function FloatingVoiceAssistant() {
   );
 
   const sendMessageToAssistant = React.useCallback(
-    async (rawText: string, languageOverride?: SupportedLanguage) => {
+    async (rawText: string, languageOverride?: IndianLanguageCode) => {
       const trimmed = rawText.trim();
       if (!trimmed || isProcessing) return;
 
@@ -370,7 +374,7 @@ export function FloatingVoiceAssistant() {
           }
         );
 
-        setLanguage(data.language);
+        setSpokenLanguage(data.language);
         setDraft(data.draft);
         setPendingMissingField(data.missingFields[0]);
         setNeedsConfirmation(data.needsConfirmation);
@@ -519,7 +523,7 @@ export function FloatingVoiceAssistant() {
               return;
             }
 
-            setLanguage(res.language);
+            setSpokenLanguage(res.language);
             setIsTranscribing(false);
             await sendMessageToAssistant(transcript, res.language);
           } catch (err) {
@@ -678,6 +682,7 @@ export function FloatingVoiceAssistant() {
 
   const handleResetConversation = () => {
     stopAudioActivity();
+    setSpokenLanguage(null);
     setDraft({});
     setPendingMissingField(undefined);
     setNeedsConfirmation(false);
@@ -737,14 +742,13 @@ export function FloatingVoiceAssistant() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() =>
-                  setLanguage((prev) => (prev === "en" ? "hi" : "en"))
-                }
-                aria-label="Switch language"
-                title="Switch English / Hindi"
+                data-no-translate="true"
+                onClick={openPicker}
+                aria-label="Choose app language"
+                title="Choose Language (23 Indian Languages)"
                 className="rounded-md px-2 py-1 text-[11px] font-semibold hover:bg-primary-foreground/15 cursor-pointer"
               >
-                {language === "en" ? "हिं" : "EN"}
+                {langMeta.nativeName}
               </button>
               {ttsSupported ? (
                 <button
@@ -806,7 +810,12 @@ export function FloatingVoiceAssistant() {
                       : "border border-border bg-card text-foreground"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p
+                    data-no-translate={msg.id === "welcome-msg" ? undefined : "true"}
+                    className="whitespace-pre-wrap"
+                  >
+                    {msg.text}
+                  </p>
 
                   {msg.grievanceStatusResult ? (
                     <div className="mt-2 rounded-lg border border-border bg-secondary/40 p-2.5 text-xs text-foreground">
@@ -841,7 +850,7 @@ export function FloatingVoiceAssistant() {
             {/* Quick prompts when conversation is just starting */}
             {messages.length === 1 && !needsConfirmation ? (
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {QUICK_PROMPTS[language].map((prompt) => (
+                {QUICK_PROMPTS[language === "hi" ? "hi" : "en"].map((prompt) => (
                   <button
                     key={prompt}
                     type="button"

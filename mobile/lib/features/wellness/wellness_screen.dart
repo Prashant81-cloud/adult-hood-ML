@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/i18n/app_translator.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -189,13 +190,15 @@ class _FlamePainter extends CustomPainter {
 }
 
 /// Home screen weekly flame row (filled orange flame circles + dashed unchecked rings).
-class WeeklyFlameStrip extends StatelessWidget {
+class WeeklyFlameStrip extends ConsumerWidget {
   const WeeklyFlameStrip({super.key, required this.historyDates});
 
   final Set<String> historyDates;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(appTranslatorProvider);
+    final t = ref.read(appTranslatorProvider.notifier).tr;
     final now = DateTime.now();
     final days = List.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
     final todayIso = DateFormat('yyyy-MM-dd').format(now);
@@ -212,7 +215,7 @@ class WeeklyFlameStrip extends StatelessWidget {
           child: Column(
             children: [
               Text(
-                label,
+                t(label),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,

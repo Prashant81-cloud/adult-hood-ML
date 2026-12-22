@@ -22,7 +22,7 @@ import {
   type AssistantMissingField,
   type AssistantTurnResponseData,
   type Grievance,
-  type SupportedLanguage,
+  type IndianLanguageCode,
 } from "@adulthood/shared";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -77,7 +77,7 @@ interface ChatEntry {
   id: string;
   role: "user" | "assistant";
   text: string;
-  language: SupportedLanguage;
+  language: IndianLanguageCode;
   providerMode?: "llm" | "fallback";
   grievanceStatusResult?: Grievance | null;
 }
@@ -93,7 +93,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
 
 const subscribeNoop = () => () => {};
 
-const QUICK_PROMPTS: Record<SupportedLanguage, string[]> = {
+const QUICK_PROMPTS: Record<"en" | "hi", string[]> = {
   en: [
     "What assistance can you help me with?",
     "I need medicine delivery in Sector 14",
@@ -114,7 +114,7 @@ export function SeniorVoiceAssistant({
   onSelectGrievance?: (grievance: Grievance) => void;
 }) {
   const { user } = useAuth();
-  const [language, setLanguage] = React.useState<SupportedLanguage>(
+  const [language, setLanguage] = React.useState<IndianLanguageCode>(
     user?.preferredLanguage ?? "en"
   );
   const speechSupported = React.useSyncExternalStore(
@@ -175,7 +175,7 @@ export function SeniorVoiceAssistant({
   }, []);
 
   const speakText = React.useCallback(
-    (text: string, targetLang: SupportedLanguage) => {
+    (text: string, targetLang: IndianLanguageCode) => {
       if (!voiceEnabled || typeof window === "undefined") return;
       if (!("speechSynthesis" in window)) return;
 
@@ -840,7 +840,7 @@ export function SeniorVoiceAssistant({
 
         {/* Quick Prompts */}
         <div className="flex flex-wrap gap-2">
-          {QUICK_PROMPTS[language].map((prompt) => (
+          {QUICK_PROMPTS[language === "hi" ? "hi" : "en"].map((prompt) => (
             <button
               key={prompt}
               type="button"

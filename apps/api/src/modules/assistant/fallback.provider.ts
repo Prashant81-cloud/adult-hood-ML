@@ -361,7 +361,7 @@ function buildSummary(
 export function runDeterministicFallback(
   input: LlmTurnInput
 ): StructuredLlmOutput {
-  const lang = input.detectedLanguage;
+  const lang: SupportedLanguage = input.detectedLanguage === "hi" ? "hi" : "en";
   const text = input.message.trim();
   const hasDraft = Boolean(
     input.draft.title ||

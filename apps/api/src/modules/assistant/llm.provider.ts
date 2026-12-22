@@ -260,10 +260,10 @@ export async function transcribeAudioWithGemini(
     );
   }
 
-  const model = env.LLM_MODEL ?? "gemini-3.1-flash-lite";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(env.LLM_API_KEY)}`;
+  const primaryModel = env.LLM_MODEL ?? "gemini-3.1-flash-lite";
+  const candidateModels = Array.from(
+    new Set([primaryModel, "gemini-2.5-flash", "gemini-2.5-flash-lite"])
+  );
 
   // Strip optional data URL prefix if caller sent a data URI
   const commaIdx = input.audioBase64.indexOf(",");
@@ -276,61 +276,96 @@ export async function transcribeAudioWithGemini(
       ? "audio/mp4"
       : input.mimeType.split(";")[0]?.trim() || "audio/webm";
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(20000),
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: TRANSCRIBE_SYSTEM_PROMPT }] },
-        contents: [
+  const requestBody = JSON.stringify({
+    systemInstruction: { parts: [{ text: TRANSCRIBE_SYSTEM_PROMPT }] },
+    contents: [
+      {
+        role: "user",
+        parts: [
           {
-            role: "user",
-            parts: [
-              {
-                text: `Preferred language hint: ${input.preferredLanguage ?? "auto"}. Transcribe this audio accurately.`,
-              },
-              {
-                inlineData: {
-                  mimeType: normalizedMime,
-                  data: rawBase64,
-                },
-              },
-            ],
+            text: `Preferred language hint: ${input.preferredLanguage ?? "auto"}. Transcribe this audio accurately.`,
+          },
+          {
+            inlineData: {
+              mimeType: normalizedMime,
+              data: rawBase64,
+            },
           },
         ],
-        generationConfig: {
-          temperature: 0.0,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-  } catch (err) {
-    console.error("transcribeAudioWithGemini network error:", err instanceof Error ? err.message : err);
-    throw new AppError(
-      504,
-      "Voice transcription timed out. Please try again or type your message.",
-      "TRANSCRIBE_TIMEOUT"
-    );
+      },
+    ],
+    generationConfig: {
+      temperature: 0.0,
+      responseMimeType: "application/json",
+    },
+  });
+
+  let response: Response | null = null;
+  let lastStatus = 502;
+  let lastReason = "Unknown error";
+
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const model = candidateModels[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(env.LLM_API_KEY)}`;
+
+    try {
+      const attempt = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15000),
+        body: requestBody,
+      });
+
+      if (attempt.ok) {
+        response = attempt;
+        break;
+      }
+
+      lastStatus = attempt.status;
+      lastReason = `HTTP ${attempt.status} (${model})`;
+      try {
+        const errBody = (await attempt.json()) as {
+          error?: { message?: string };
+        };
+        if (errBody.error?.message) {
+          lastReason = `HTTP ${attempt.status} (${model}): ${errBody.error.message.slice(0, 140)}`;
+        }
+      } catch {
+        // Ignore error body parse failure
+      }
+      console.error("transcribeAudioWithGemini attempt failed:", lastReason);
+
+      // Retry next fallback model only for transient/model errors (404, 429, 500, 503, 504).
+      const retryable =
+        attempt.status === 404 ||
+        attempt.status === 429 ||
+        attempt.status >= 500;
+      if (!retryable) {
+        break;
+      }
+      if (i + 1 < candidateModels.length) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    } catch (err) {
+      lastStatus = 504;
+      lastReason = `${model}: ${err instanceof Error ? err.message : String(err)}`;
+      console.error("transcribeAudioWithGemini network error:", lastReason);
+    }
   }
 
-  if (!response.ok) {
-    let reason = `HTTP ${response.status}`;
-    try {
-      const errBody = (await response.json()) as {
-        error?: { message?: string };
-      };
-      if (errBody.error?.message) {
-        reason = `HTTP ${response.status}: ${errBody.error.message.slice(0, 140)}`;
-      }
-    } catch {
-      // Ignore error body parse failure
+  if (!response) {
+    if (lastStatus === 504) {
+      throw new AppError(
+        504,
+        "Voice transcription timed out. Please try again or type below.",
+        "TRANSCRIBE_TIMEOUT"
+      );
     }
-    console.error("transcribeAudioWithGemini upstream error:", reason);
     throw new AppError(
       502,
-      `Voice transcription failed (${response.status}). Please try again or type below.`,
+      `Gemini voice service busy (${lastStatus}). Please try again or type below.`,
       "TRANSCRIBE_UPSTREAM_ERROR"
     );
   }

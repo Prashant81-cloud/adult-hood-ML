@@ -101,13 +101,40 @@ void main() {
     );
   });
 
-  test('Emergency SOS only opens confirmation panel and NEVER auto-submits', () {
+  test('Emergency SOS guides through fields, opens confirmation panel, and NEVER auto-submits', () {
+    // Generic trigger asks for emergencyType first
+    final generic = VoiceFlowEngine.processTurn(
+      rawInput: 'Trigger SOS',
+      session: const VoiceFlowSession(),
+    );
+    expect(generic.handled, isTrue);
+    expect(generic.keepListening, isTrue);
+    expect(generic.collapsePanel, isFalse);
+    expect(generic.session.activeForm, VoiceFormId.emergency);
+    expect(generic.session.expectedField, 'emergencyType');
+    expect(
+      generic.actions.any((a) =>
+          a.kind == VoiceActionKind.navigate &&
+          a.route == '/emergency?confirm=1'),
+      isTrue,
+    );
+
+    // Specific trigger pre-fills type and asks for description
     final sos = VoiceFlowEngine.processTurn(
       rawInput: 'SOS emergency I fell down',
       session: const VoiceFlowSession(),
     );
     expect(sos.handled, isTrue);
-    expect(sos.keepListening, isFalse);
+    expect(sos.keepListening, isTrue);
+    expect(sos.collapsePanel, isFalse);
+    expect(sos.session.activeForm, VoiceFormId.emergency);
+    expect(sos.session.expectedField, 'description');
+    expect(
+      sos.actions.any((a) =>
+          a.kind == VoiceActionKind.navigate &&
+          a.route == '/emergency?confirm=1&type=fall_injury'),
+      isTrue,
+    );
     expect(
       sos.actions.any((a) => a.kind == VoiceActionKind.openEmergencyConfirm),
       isTrue,
@@ -115,13 +142,45 @@ void main() {
     expect(
       sos.actions.any((a) =>
           a.kind == VoiceActionKind.fillField &&
+          a.field == 'emergencyType' &&
           a.value == 'fall_injury'),
       isTrue,
     );
+
+    // Fill description
+    final s2 = VoiceFlowEngine.processTurn(
+      rawInput: 'Slipped near bathroom door',
+      session: sos.session,
+    );
+    expect(s2.session.expectedField, 'addressLabel');
+
+    // Fill address/landmark -> highlights red button, collapses popup, never submits
+    final s3 = VoiceFlowEngine.processTurn(
+      rawInput: 'House 12 Sector 14',
+      session: s2.session,
+    );
+    expect(s3.session.awaitingConfirmation, isTrue);
+    expect(s3.keepListening, isFalse);
+    expect(s3.collapsePanel, isTrue);
     expect(
-      sos.actions.any((a) => a.kind == VoiceActionKind.submitForm),
+      s3.actions.any((a) => a.kind == VoiceActionKind.highlightSubmit),
+      isTrue,
+    );
+    expect(
+      s3.actions.any((a) => a.kind == VoiceActionKind.submitForm),
       isFalse,
     );
+
+    // Even if user says YES, Emergency SOS must NEVER auto-submit
+    final s4 = VoiceFlowEngine.processTurn(
+      rawInput: 'yes send it now',
+      session: s3.session,
+    );
+    expect(
+      s4.actions.any((a) => a.kind == VoiceActionKind.submitForm),
+      isFalse,
+    );
+    expect(s4.collapsePanel, isTrue);
   });
 
   test('Healthcare medicine delivery flow asks for medicineNames and phone validation', () {

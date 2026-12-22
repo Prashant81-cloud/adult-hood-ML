@@ -1,3 +1,4 @@
+import 'package:adulthood_senior_mobile/features/onboarding/language_onboarding_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -41,5 +42,12 @@ void main() {
 
     expect(find.text('Active'), findsOneWidget);
     expect(find.text('Saved successfully'), findsOneWidget);
+  });
+
+  test('kSeniorOnboardingLanguages includes English and all 22 Indian scheduled languages', () {
+    expect(kSeniorOnboardingLanguages.length, 23);
+    final codes = kSeniorOnboardingLanguages.map((l) => l.code).toSet();
+    expect(codes.length, 23);
+    expect(codes, containsAll(['en', 'hi', 'as', 'bn', 'brx', 'doi', 'gu', 'kn', 'ks', 'kok', 'mai', 'ml', 'mni', 'mr', 'ne', 'or', 'pa', 'sa', 'sat', 'sd', 'ta', 'te', 'ur']));
   });
 }

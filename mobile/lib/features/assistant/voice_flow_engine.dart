@@ -80,6 +80,7 @@ class VoiceEngineResult {
     this.actions = const [],
     this.keepListening = false,
     this.shouldClose = false,
+    this.collapsePanel = false,
   });
 
   final bool handled;
@@ -89,6 +90,7 @@ class VoiceEngineResult {
   final List<VoiceEngineAction> actions;
   final bool keepListening;
   final bool shouldClose;
+  final bool collapsePanel;
 }
 
 class _FieldSpec {
@@ -338,20 +340,29 @@ class VoiceFlowEngine {
     return null;
   }
 
-  static String? _matchEmergencyType(String lower) {
+  static String? _matchEmergencyTypeExplicit(String lower) {
     if (_matchesAny(lower, ['fall', 'fell', 'injury', 'hurt', 'गिर'])) {
       return 'fall_injury';
     }
-    if (_matchesAny(lower, ['medical', 'heart', 'chest', 'breath', 'ambulance', 'sick', 'तबीयत'])) {
+    if (_matchesAny(lower, ['medical', 'heart', 'chest', 'breath', 'ambulance', 'sick', 'dizzy', 'pain', 'तबीयत', 'दर्द'])) {
       return 'medical_assistance';
     }
-    if (_matchesAny(lower, ['safety', 'intruder', 'danger', 'thief', 'खतरा'])) {
+    if (_matchesAny(lower, ['safety', 'intruder', 'danger', 'thief', 'threat', 'खतरा'])) {
       return 'safety_concern';
     }
     if (_matchesAny(lower, ['fire', 'gas', 'shock', 'leak', 'आग', 'गैस'])) {
       return 'utility_hazard';
     }
-    return 'urgent_help';
+    return null;
+  }
+
+  static String? _matchEmergencyType(String lower) {
+    final explicit = _matchEmergencyTypeExplicit(lower);
+    if (explicit != null) return explicit;
+    if (_matchesAny(lower, ['urgent', 'help', 'other', 'sos', 'emergency', 'आपातकाल', 'बचाओ'])) {
+      return 'urgent_help';
+    }
+    return null;
   }
 
   static List<_FieldSpec> _fieldsForForm(
@@ -497,6 +508,30 @@ class VoiceFlowEngine {
           ),
         ];
       case VoiceFormId.emergency:
+        return [
+          _FieldSpec(
+            name: 'emergencyType',
+            promptEn:
+                'What kind of emergency is this — medical, fall or injury, safety concern, utility hazard, or urgent help?',
+            promptHi:
+                'यह किस तरह की आपात स्थिति है — मेडिकल, गिरना या चोट, सुरक्षा खतरा, आग/गैस, या तुरंत मदद?',
+            enumMatcher: _matchEmergencyType,
+          ),
+          const _FieldSpec(
+            name: 'description',
+            optional: true,
+            promptEn: 'What happened? Tell me briefly, or say skip.',
+            promptHi: 'क्या हुआ था? संक्षेप में बताइए, या छोड़ दो कहें।',
+          ),
+          const _FieldSpec(
+            name: 'addressLabel',
+            optional: true,
+            promptEn:
+                'What is your address or a nearby landmark? Say skip if GPS is enough.',
+            promptHi:
+                'आपका पता या नज़दीकी लैंडमार्क क्या है? अगर GPS काफी है तो छोड़ दो कहें।',
+          ),
+        ];
       case VoiceFormId.welfare:
       case VoiceFormId.identityProfile:
         return const [];
@@ -519,6 +554,12 @@ class VoiceFlowEngine {
       final key = spec.name.toLowerCase();
       if (lower.contains(key)) return spec;
       if (key == 'address' && lower.contains('location')) return spec;
+      if (key == 'addresslabel' && (lower.contains('address') || lower.contains('landmark') || lower.contains('location'))) {
+        return spec;
+      }
+      if (key == 'emergencytype' && (lower.contains('type') || lower.contains('emergency'))) {
+        return spec;
+      }
       if (key == 'incidentlocation' && lower.contains('location')) return spec;
       if (key == 'preferreddatetime' && (lower.contains('time') || lower.contains('date'))) {
         return spec;
@@ -566,6 +607,13 @@ class VoiceFlowEngine {
         return lang == 'hi'
             ? 'मैं गोपनीय सुरक्षा रिपोर्ट "$subj" भेजने के लिए तैयार हूँ। क्या मैं इसे सबमिट कर दूँ?'
             : 'I am ready to submit your confidential safety report "$subj". Should I submit it?';
+      case VoiceFormId.emergency:
+        final typeLabel = (values['emergencyType'] ?? 'urgent_help')
+            .toString()
+            .replaceAll('_', ' ');
+        return lang == 'hi'
+            ? 'आपका Emergency SOS ($typeLabel) तैयार है। आपकी सुरक्षा के लिए मैं इसे अपने आप नहीं भेजूँगा — कृपया खुद लाल "Confirm & Send SOS Alert" बटन दबाएँ।'
+            : 'Your Emergency SOS ($typeLabel) details are ready. For your safety, I will not send it automatically — please tap the red "Confirm & Send SOS Alert" button directly to send it.';
       default:
         return lang == 'hi'
             ? 'क्या मैं इसे सबमिट कर दूँ?'
@@ -634,6 +682,24 @@ class VoiceFlowEngine {
 
       // Confirmation step
       if (session.awaitingConfirmation) {
+        if (form == VoiceFormId.emergency && _isYes(lower)) {
+          return VoiceEngineResult(
+            handled: true,
+            reply: lang == 'hi'
+                ? 'आपकी सुरक्षा के लिए मैं SOS अपने आप नहीं भेज सकता। कृपया खुद लाल "Confirm & Send SOS Alert" बटन दबाएँ।'
+                : 'For your safety, I cannot send an SOS automatically. Please tap the red "Confirm & Send SOS Alert" button directly.',
+            language: lang,
+            session: session.copyWith(language: lang),
+            actions: [
+              VoiceEngineAction(
+                kind: VoiceActionKind.highlightSubmit,
+                form: form,
+              ),
+            ],
+            keepListening: false,
+            collapsePanel: true,
+          );
+        }
         if (_isYes(lower)) {
           return VoiceEngineResult(
             handled: true,
@@ -827,7 +893,8 @@ class VoiceFlowEngine {
               language: lang,
             ),
             actions: actions,
-            keepListening: true,
+            keepListening: form != VoiceFormId.emergency,
+            collapsePanel: form == VoiceFormId.emergency,
           );
         }
       }
@@ -835,31 +902,55 @@ class VoiceFlowEngine {
 
     // 3. New Navigation / Guided Flow Intents
 
-    // Emergency SOS (STRICT: opens confirmation panel ONLY — never auto-sends!)
+    // Emergency SOS (STRICT: guides through fields & highlights red button — NEVER auto-sends!)
     if (_matchesAny(lower, ['sos', 'emergency', 'urgent help', 'help me now', 'बचाओ', 'आपातकाल'])) {
-      final type = _matchEmergencyType(lower)!;
+      final explicitType = _matchEmergencyTypeExplicit(lower);
+      final initialValues = <String, Object>{
+        'emergencyType': ?explicitType,
+      };
+      final specs = _fieldsForForm(VoiceFormId.emergency, initialValues);
+      final firstSpec = explicitType != null ? specs[1] : specs[0];
+      final route = explicitType != null
+          ? '/emergency?confirm=1&type=$explicitType'
+          : '/emergency?confirm=1';
+
       return VoiceEngineResult(
         handled: true,
         reply: lang == 'hi'
-            ? 'मैंने Emergency SOS खोल दिया है और पुष्टि पैनल दिखा दिया है। कृपया अपनी सुरक्षा के लिए खुद लाल "Confirm & Send SOS Alert" बटन दबाएँ।'
-            : 'I opened Emergency SOS and brought up the confirmation panel. For your safety, please tap the red "Confirm & Send SOS Alert" button directly to send it.',
+            ? explicitType != null
+                ? 'मैंने Emergency SOS खोल दिया है (${explicitType.replaceAll('_', ' ')})। ${firstSpec.promptHi}'
+                : 'मैंने Emergency SOS खोल दिया है। ${firstSpec.promptHi}'
+            : explicitType != null
+                ? 'I opened Emergency SOS and selected ${explicitType.replaceAll('_', ' ')}. ${firstSpec.promptEn}'
+                : 'I opened Emergency SOS. ${firstSpec.promptEn}',
         language: lang,
-        session: VoiceFlowSession(language: lang),
+        session: VoiceFlowSession(
+          activeForm: VoiceFormId.emergency,
+          expectedField: firstSpec.name,
+          values: initialValues,
+          language: lang,
+        ),
         actions: [
-          const VoiceEngineAction(
+          VoiceEngineAction(
             kind: VoiceActionKind.navigate,
-            mainTab: 0,
+            route: route,
             form: VoiceFormId.emergency,
           ),
           const VoiceEngineAction(kind: VoiceActionKind.openEmergencyConfirm),
+          if (explicitType != null)
+            VoiceEngineAction(
+              kind: VoiceActionKind.fillField,
+              form: VoiceFormId.emergency,
+              field: 'emergencyType',
+              value: explicitType,
+            ),
           VoiceEngineAction(
-            kind: VoiceActionKind.fillField,
+            kind: VoiceActionKind.focusField,
             form: VoiceFormId.emergency,
-            field: 'emergencyType',
-            value: type,
+            field: firstSpec.name,
           ),
         ],
-        keepListening: false,
+        keepListening: true,
       );
     }
 

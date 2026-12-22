@@ -6,6 +6,8 @@ import {
   type AssistantMissingField,
   type AssistantTranscribeRequest,
   type AssistantTranscribeResponseData,
+  type AssistantTtsRequest,
+  type AssistantTtsResponseData,
   type AssistantTurnRequest,
   type AssistantTurnResponseData,
   type Grievance,
@@ -18,6 +20,7 @@ import {
   getGrievanceByTrackingId,
   listGrievances,
 } from "../grievance/grievance.service.js";
+import { synthesizeSpeechWithBhashini } from "./bhashini.tts.js";
 import { runDeterministicFallback } from "./fallback.provider.js";
 import { detectLanguage } from "./language.util.js";
 import {
@@ -215,5 +218,26 @@ export async function transcribeAssistantAudio(
     transcript: result.transcript,
     language: result.language,
     providerMode: "llm",
+  };
+}
+
+export async function synthesizeAssistantSpeech(
+  input: AssistantTtsRequest,
+  seniorUser: PublicUser
+): Promise<AssistantTtsResponseData> {
+  await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
+
+  const result = await synthesizeSpeechWithBhashini({
+    text: input.text,
+    language: input.language,
+    gender: input.gender,
+  });
+
+  return {
+    audioBase64: result.audioBase64,
+    mimeType: result.mimeType,
+    language: result.language,
+    serviceId: result.serviceId,
+    providerMode: "bhashini",
   };
 }

@@ -22,6 +22,7 @@ import {
   type AssistantHistoryTurn,
   type AssistantMissingField,
   type AssistantTranscribeResponseData,
+  type AssistantTtsResponseData,
   type AssistantTurnResponseData,
   type Grievance,
   type SupportedLanguage,
@@ -135,7 +136,7 @@ export function FloatingVoiceAssistant() {
   );
   const ttsSupported = React.useSyncExternalStore(
     subscribeNoop,
-    () => typeof window !== "undefined" && "speechSynthesis" in window,
+    () => typeof window !== "undefined",
     () => false
   );
 
@@ -166,8 +167,22 @@ export function FloatingVoiceAssistant() {
   const audioChunksRef = React.useRef<Blob[]>([]);
   const maxRecordTimerRef = React.useRef<number | null>(null);
   const recordingStartedAtRef = React.useRef<number>(0);
+  const ttsAudioRef = React.useRef<HTMLAudioElement | null>(null);
+  const speakSeqRef = React.useRef(0);
   const abortedRef = React.useRef(false);
   const chatEndRef = React.useRef<HTMLDivElement | null>(null);
+
+  const stopTtsPlayback = React.useCallback(() => {
+    speakSeqRef.current += 1;
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.currentTime = 0;
+      ttsAudioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
 
   const clearRecordTimer = React.useCallback(() => {
     if (maxRecordTimerRef.current !== null) {
@@ -200,11 +215,9 @@ export function FloatingVoiceAssistant() {
         mediaRecorderRef.current.stop();
       }
       releaseMediaStream();
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopTtsPlayback();
     };
-  }, [clearRecordTimer, releaseMediaStream]);
+  }, [clearRecordTimer, releaseMediaStream, stopTtsPlayback]);
 
   const stopAudioActivity = React.useCallback(() => {
     abortedRef.current = true;
@@ -220,10 +233,8 @@ export function FloatingVoiceAssistant() {
     releaseMediaStream();
     setIsListening(false);
     setIsTranscribing(false);
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-  }, [clearRecordTimer, releaseMediaStream]);
+    stopTtsPlayback();
+  }, [clearRecordTimer, releaseMediaStream, stopTtsPlayback]);
 
   const closeWidget = React.useCallback(() => {
     stopAudioActivity();
@@ -241,11 +252,11 @@ export function FloatingVoiceAssistant() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, closeWidget]);
 
-  const speakText = React.useCallback(
+  const speakWithBrowserFallback = React.useCallback(
     (text: string, targetLang: SupportedLanguage) => {
-      if (!voiceEnabled || typeof window === "undefined") return;
-      if (!("speechSynthesis" in window)) return;
-
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
+      }
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
@@ -269,7 +280,56 @@ export function FloatingVoiceAssistant() {
         // Ignore TTS failure; text response remains visible.
       }
     },
-    [voiceEnabled]
+    []
+  );
+
+  const speakText = React.useCallback(
+    (text: string, targetLang: SupportedLanguage) => {
+      if (!voiceEnabled || typeof window === "undefined") return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      stopTtsPlayback();
+      const seq = speakSeqRef.current;
+
+      void (async () => {
+        try {
+          const res = await apiFetch<AssistantTtsResponseData>(
+            "/api/assistant/tts",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                text: trimmed.slice(0, 1200),
+                language: targetLang,
+              }),
+            }
+          );
+          if (seq !== speakSeqRef.current) return;
+
+          const audio = new Audio(`data:${res.mimeType};base64,${res.audioBase64}`);
+          ttsAudioRef.current = audio;
+          audio.onended = () => {
+            if (ttsAudioRef.current === audio) {
+              ttsAudioRef.current = null;
+            }
+          };
+          audio.onerror = () => {
+            if (ttsAudioRef.current === audio) {
+              ttsAudioRef.current = null;
+            }
+            if (seq === speakSeqRef.current) {
+              speakWithBrowserFallback(trimmed, targetLang);
+            }
+          };
+          await audio.play();
+        } catch {
+          if (seq === speakSeqRef.current) {
+            speakWithBrowserFallback(trimmed, targetLang);
+          }
+        }
+      })();
+    },
+    [speakWithBrowserFallback, stopTtsPlayback, voiceEnabled]
   );
 
   const sendMessageToAssistant = React.useCallback(
@@ -366,9 +426,7 @@ export function FloatingVoiceAssistant() {
       return;
     }
 
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopTtsPlayback();
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -511,6 +569,7 @@ export function FloatingVoiceAssistant() {
     releaseMediaStream,
     sendMessageToAssistant,
     stopListeningAndTranscribe,
+    stopTtsPlayback,
   ]);
 
   const handleFloatingMicToggle = () => {
@@ -691,8 +750,8 @@ export function FloatingVoiceAssistant() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (voiceEnabled && typeof window !== "undefined") {
-                      window.speechSynthesis.cancel();
+                    if (voiceEnabled) {
+                      stopTtsPlayback();
                     }
                     setVoiceEnabled((v) => !v);
                   }}

@@ -24,6 +24,16 @@ class SeniorShellScreen extends ConsumerStatefulWidget {
 
 class _SeniorShellScreenState extends ConsumerState<SeniorShellScreen> {
   int _tabIndex = 0;
+  bool _showEmergencyOverlay = false;
+  bool _overlayEmergencyConfirm = false;
+  String? _overlayEmergencyType;
+  int _overlaySeq = 0;
+
+  void _closeEmergencyOverlay() {
+    if (_showEmergencyOverlay) {
+      setState(() => _showEmergencyOverlay = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,104 +41,153 @@ class _SeniorShellScreenState extends ConsumerState<SeniorShellScreen> {
 
     ref.listen<VoiceNavState>(voiceNavigationProvider, (prev, next) {
       if (next.navSeq != prev?.navSeq) {
+        if (next.pendingRoute != null &&
+            next.pendingRoute!.startsWith('/emergency')) {
+          final uri = Uri.parse(next.pendingRoute!);
+          ref.read(voiceNavigationProvider.notifier).consumePendingRoute();
+          setState(() {
+            _overlayEmergencyConfirm = uri.queryParameters['confirm'] == '1';
+            _overlayEmergencyType = uri.queryParameters['type'];
+            _overlaySeq += 1;
+            _showEmergencyOverlay = true;
+          });
+          return;
+        }
         if (next.mainTabIndex != null && next.mainTabIndex != _tabIndex) {
-          setState(() => _tabIndex = next.mainTabIndex!);
+          setState(() {
+            _showEmergencyOverlay = false;
+            _tabIndex = next.mainTabIndex!;
+          });
         }
         if (next.pendingRoute != null) {
           final route = next.pendingRoute!;
           ref.read(voiceNavigationProvider.notifier).consumePendingRoute();
+          setState(() => _showEmergencyOverlay = false);
           context.push(route);
         }
       }
     });
 
-    return Scaffold(
-      appBar: _tabIndex == 0
-          ? null
-          : AppBar(
-              title: Text(
-                switch (_tabIndex) {
-                  1 => 'Health & Welfare',
-                  2 => 'Help & Support',
-                  _ => 'Daily Check-in',
-                },
-              ),
-              actions: [
-                IconButton(
-                  tooltip: 'Digital ID & Profile',
-                  onPressed: () => context.push('/identity-profile'),
-                  icon: const Icon(Icons.badge_outlined),
+    return PopScope(
+      canPop: !_showEmergencyOverlay,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _showEmergencyOverlay) {
+          _closeEmergencyOverlay();
+        }
+      },
+      child: Scaffold(
+        appBar: _showEmergencyOverlay
+            ? AppBar(
+                leading: IconButton(
+                  tooltip: 'Back',
+                  onPressed: _closeEmergencyOverlay,
+                  icon: const Icon(Icons.arrow_back_rounded),
                 ),
-                const NotificationBellButton(),
-                IconButton(
-                  tooltip: 'Sign out',
-                  onPressed: () =>
-                      ref.read(authControllerProvider.notifier).logout(),
-                  icon: const Icon(Icons.logout_rounded),
+                title: const Text('Emergency SOS'),
+              )
+            : _tabIndex == 0
+                ? null
+                : AppBar(
+                    title: Text(
+                      switch (_tabIndex) {
+                        1 => 'Health & Welfare',
+                        2 => 'Help & Support',
+                        _ => 'Daily Check-in',
+                      },
+                    ),
+                    actions: [
+                      IconButton(
+                        tooltip: 'Digital ID & Profile',
+                        onPressed: () => context.push('/identity-profile'),
+                        icon: const Icon(Icons.badge_outlined),
+                      ),
+                      const NotificationBellButton(),
+                      IconButton(
+                        tooltip: 'Sign out',
+                        onPressed: () =>
+                            ref.read(authControllerProvider.notifier).logout(),
+                        icon: const Icon(Icons.logout_rounded),
+                      ),
+                    ],
+                  ),
+        body: Stack(
+          children: [
+            IndexedStack(
+              index: _tabIndex,
+              children: [
+                _HomeTab(
+                  userName: user?.name ?? 'Senior',
+                  onSelectTab: (i) => setState(() => _tabIndex = i),
+                  emergencyVoiceEnabled: !_showEmergencyOverlay,
                 ),
+                const _HealthWelfareTab(),
+                const _HelpTab(),
+                const _WellnessTab(),
               ],
             ),
-      body: Stack(
-        children: [
-          IndexedStack(
-            index: _tabIndex,
-            children: [
-              _HomeTab(
-                userName: user?.name ?? 'Senior',
-                onSelectTab: (i) => setState(() => _tabIndex = i),
-              ),
-              const _HealthWelfareTab(),
-              const _HelpTab(),
-              const _WellnessTab(),
-            ],
-          ),
 
-          // Subtle soft bottom fade so floating dock & mic pop cleanly
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 82,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      AppColors.background.withValues(alpha: 0.0),
-                      AppColors.background.withValues(alpha: 0.92),
-                    ],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
+            if (_showEmergencyOverlay)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: AppColors.background,
+                  child: EmergencyScreen(
+                    key: ValueKey('sos-overlay-$_overlaySeq'),
+                    autoOpenConfirm: _overlayEmergencyConfirm,
+                    initialEmergencyType: _overlayEmergencyType,
+                    bottomPadding: 110,
                   ),
                 ),
               ),
-            ),
-          ),
 
-          // Floating circular bottom nav dock (exact reference style)
-          Positioned(
-            left: 20,
-            right: 88,
-            bottom: 18,
-            child: SafeArea(
-              top: false,
-              child: _FloatingCircleDock(
-                selectedIndex: _tabIndex,
-                onSelect: (i) => setState(() => _tabIndex = i),
+            if (!_showEmergencyOverlay) ...[
+              // Subtle soft bottom fade so floating dock & mic pop cleanly
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 82,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          AppColors.background.withValues(alpha: 0.0),
+                          AppColors.background.withValues(alpha: 0.92),
+                        ],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Floating circular bottom nav dock (exact reference style)
+              Positioned(
+                left: 20,
+                right: 88,
+                bottom: 18,
+                child: SafeArea(
+                  top: false,
+                  child: _FloatingCircleDock(
+                    selectedIndex: _tabIndex,
+                    onSelect: (i) => setState(() => _tabIndex = i),
+                  ),
+                ),
+              ),
+            ],
+
+            // Always-on Floating Voice Mic button (stays alive on SOS overlay too!)
+            const Positioned(
+              right: 16,
+              bottom: 18,
+              child: SafeArea(
+                top: false,
+                child: FloatingVoiceAssistant(),
               ),
             ),
-          ),
-
-          // Always-on Floating Voice Mic button right beside dock
-          const Positioned(
-            right: 16,
-            bottom: 18,
-            child: SafeArea(
-              top: false,
-              child: FloatingVoiceAssistant(),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -203,10 +262,12 @@ class _HomeTab extends ConsumerWidget {
   const _HomeTab({
     required this.userName,
     required this.onSelectTab,
+    this.emergencyVoiceEnabled = true,
   });
 
   final String userName;
   final ValueChanged<int> onSelectTab;
+  final bool emergencyVoiceEnabled;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -239,9 +300,12 @@ class _HomeTab extends ConsumerWidget {
         child: RefreshIndicator(
           onRefresh: () =>
               ref.read(wellnessSummaryProvider.notifier).refresh(),
-          child: ListView(
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
-            children: [
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               // Top bar matching left reference phone:
               // Avatar | Flame Streak + Check-Ins | Bell circle
               Row(
@@ -647,8 +711,12 @@ class _HomeTab extends ConsumerWidget {
               const SizedBox(height: 20),
 
               // Emergency SOS section
-              const EmergencyScreen(embedded: true),
+              EmergencyScreen(
+                embedded: true,
+                listenToVoice: emergencyVoiceEnabled,
+              ),
             ],
+            ),
           ),
         ),
       ),

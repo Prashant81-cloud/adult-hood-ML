@@ -69,6 +69,24 @@ export interface AssistantTranscribeResponseData {
   providerMode: "llm" | "fallback";
 }
 
+export const assistantTtsRequestSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1, "Text is required")
+    .max(1200, "Text must be at most 1200 characters"),
+  language: z.string().trim().min(2).max(8).optional(),
+  gender: z.enum(["female", "male"]).optional(),
+});
+
+export interface AssistantTtsResponseData {
+  audioBase64: string;
+  mimeType: string;
+  language: string;
+  serviceId: string;
+  providerMode: "bhashini";
+}
+
 export type AssistantTurnRequest = z.infer<typeof assistantTurnRequestSchema>;
 export type AssistantConfirmRequest = z.infer<
   typeof assistantConfirmRequestSchema
@@ -76,3 +94,4 @@ export type AssistantConfirmRequest = z.infer<
 export type AssistantTranscribeRequest = z.infer<
   typeof assistantTranscribeRequestSchema
 >;
+export type AssistantTtsRequest = z.infer<typeof assistantTtsRequestSchema>;

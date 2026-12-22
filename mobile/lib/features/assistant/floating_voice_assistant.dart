@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -44,6 +45,7 @@ class FloatingVoiceAssistant extends ConsumerStatefulWidget {
 class _FloatingVoiceAssistantState
     extends ConsumerState<FloatingVoiceAssistant> {
   final AudioRecorder _audioRecorder = AudioRecorder();
+  final AudioPlayer _audioPlayer = AudioPlayer();
   final FlutterTts _tts = FlutterTts();
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
@@ -70,6 +72,8 @@ class _FloatingVoiceAssistantState
   bool _needsConfirmation = false;
   String? _confirmationSummary;
 
+  int _speakSeq = 0;
+  StreamSubscription<void>? _audioCompleteSub;
   StreamSubscription<VoiceSubmissionResult>? _resultSub;
 
   @override
@@ -102,23 +106,28 @@ class _FloatingVoiceAssistantState
     );
   }
 
+  void _handleSpeechFinished() {
+    if (!mounted || !_isOpen || _abortedManually) return;
+    if (_autoListenNext) {
+      _autoListenNext = false;
+      Future.delayed(const Duration(milliseconds: 350), () {
+        if (mounted &&
+            _isOpen &&
+            !_isListening &&
+            !_isTranscribing &&
+            !_isProcessing) {
+          _startListening();
+        }
+      });
+    }
+  }
+
   Future<void> _initAudio() async {
     try {
       await _tts.setSpeechRate(0.47);
-      _tts.setCompletionHandler(() {
-        if (!mounted || !_isOpen || _abortedManually) return;
-        if (_autoListenNext) {
-          _autoListenNext = false;
-          Future.delayed(const Duration(milliseconds: 350), () {
-            if (mounted &&
-                _isOpen &&
-                !_isListening &&
-                !_isTranscribing &&
-                !_isProcessing) {
-              _startListening();
-            }
-          });
-        }
+      _tts.setCompletionHandler(_handleSpeechFinished);
+      _audioCompleteSub = _audioPlayer.onPlayerComplete.listen((_) {
+        _handleSpeechFinished();
       });
     } catch (_) {
       // TTS initialization errors are non-fatal; text responses stay visible.
@@ -138,6 +147,7 @@ class _FloatingVoiceAssistantState
   @override
   void dispose() {
     _resultSub?.cancel();
+    _audioCompleteSub?.cancel();
     _maxRecordTimer?.cancel();
     final leftover = _currentRecordingPath;
     _currentRecordingPath = null;
@@ -145,6 +155,7 @@ class _FloatingVoiceAssistantState
       unawaited(_deleteTempFile(leftover));
     }
     unawaited(_audioRecorder.dispose());
+    unawaited(_audioPlayer.dispose());
     _tts.stop();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
@@ -174,6 +185,16 @@ class _FloatingVoiceAssistantState
     });
   }
 
+  Future<void> _stopTts() async {
+    _speakSeq += 1;
+    try {
+      await _audioPlayer.stop();
+    } catch (_) {}
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
+
   Future<void> _speak(
     String text,
     String lang, {
@@ -195,10 +216,43 @@ class _FloatingVoiceAssistantState
       }
       return;
     }
+
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    await _stopTts();
+    final seq = _speakSeq;
+
+    // 1. Try Bhashini TTS first for natural Indian voices
     try {
-      await _tts.stop();
+      final safeText =
+          trimmed.length > 1200 ? trimmed.substring(0, 1200) : trimmed;
+      final data = await ref.read(apiClientProvider).post(
+        '/api/assistant/tts',
+        data: {
+          'text': safeText,
+          'language': lang,
+        },
+      );
+      if (seq != _speakSeq || !mounted || _abortedManually) return;
+
+      final audioBase64 = (data['audioBase64']?.toString() ?? '').trim();
+      final mimeType = data['mimeType']?.toString() ?? 'audio/wav';
+      if (audioBase64.isNotEmpty) {
+        final bytes = base64Decode(audioBase64);
+        await _audioPlayer.play(BytesSource(bytes, mimeType: mimeType));
+        return;
+      }
+    } catch (_) {
+      // Fallback transparently to on-device TTS below
+    }
+
+    if (seq != _speakSeq || !mounted || _abortedManually) return;
+
+    // 2. Fallback to on-device flutter_tts
+    try {
       await _tts.setLanguage(lang == 'hi' ? 'hi-IN' : 'en-IN');
-      await _tts.speak(text);
+      await _tts.speak(trimmed);
     } catch (_) {
       _autoListenNext = false;
     }
@@ -215,7 +269,7 @@ class _FloatingVoiceAssistantState
         await _deleteTempFile(stoppedPath ?? _currentRecordingPath);
         _currentRecordingPath = null;
       }
-      await _tts.stop();
+      await _stopTts();
     } catch (_) {}
     if (mounted) {
       setState(() {
@@ -514,13 +568,22 @@ class _FloatingVoiceAssistantState
       // Slight delay on multi-action flows after navigation so mounted tab catches commands
       final hasNav =
           engineResult.actions.any((a) => a.kind == VoiceActionKind.navigate);
+      final pushesDedicatedEmergency = engineResult.actions.any((a) =>
+          a.kind == VoiceActionKind.navigate &&
+          (a.route?.startsWith('/emergency') ?? false));
       if (hasNav) {
         final navActions = engineResult.actions
             .where((a) => a.kind == VoiceActionKind.navigate)
             .toList();
-        final followUpActions = engineResult.actions
-            .where((a) => a.kind != VoiceActionKind.navigate)
-            .toList();
+        final followUpActions = pushesDedicatedEmergency
+            ? engineResult.actions
+                .where((a) =>
+                    a.kind != VoiceActionKind.navigate &&
+                    a.kind != VoiceActionKind.openEmergencyConfirm)
+                .toList()
+            : engineResult.actions
+                .where((a) => a.kind != VoiceActionKind.navigate)
+                .toList();
         _dispatchActions(navActions);
         if (followUpActions.isNotEmpty) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -538,6 +601,15 @@ class _FloatingVoiceAssistantState
             listenAfter: false);
         await Future.delayed(const Duration(milliseconds: 600));
         if (mounted) await _closeWidget();
+        return;
+      }
+
+      if (engineResult.collapsePanel) {
+        if (mounted) {
+          setState(() => _isOpen = false);
+        }
+        await _speak(engineResult.reply, engineResult.language,
+            listenAfter: false);
         return;
       }
 
@@ -722,7 +794,7 @@ class _FloatingVoiceAssistantState
               maxWidth: 390,
               maxHeight: MediaQuery.of(context).size.height * 0.52,
             ),
-            margin: const EdgeInsets.only(bottom: 12),
+            margin: const EdgeInsets.only(bottom: 18),
             decoration: BoxDecoration(
               color: AppColors.surface,
               borderRadius: BorderRadius.circular(20),
@@ -806,7 +878,9 @@ class _FloatingVoiceAssistantState
                       ),
                       IconButton(
                         onPressed: () {
-                          if (_voiceEnabled) _tts.stop();
+                          if (_voiceEnabled) {
+                            unawaited(_stopTts());
+                          }
                           setState(() => _voiceEnabled = !_voiceEnabled);
                         },
                         color: Colors.white,

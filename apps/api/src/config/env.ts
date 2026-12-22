@@ -56,6 +56,15 @@ const envSchema = z.object({
   LLM_API_KEY: z.string().min(1).optional(),
 
   LLM_MODEL: z.string().min(1).optional(),
+
+  BHASHINI_API_KEY: z.string().min(1).optional(),
+
+  BHASHINI_API_URL: z
+    .string()
+    .url()
+    .default("https://dhruva-api.bhashini.gov.in/services/inference/pipeline"),
+
+  BHASHINI_TTS_GENDER: z.enum(["female", "male"]).default("female"),
 });
 
 export const env = envSchema.parse(process.env);

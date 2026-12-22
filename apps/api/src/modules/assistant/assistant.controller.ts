@@ -5,12 +5,15 @@ import type {
   AssistantConfirmResponseData,
   AssistantTranscribeRequest,
   AssistantTranscribeResponseData,
+  AssistantTtsRequest,
+  AssistantTtsResponseData,
   AssistantTurnRequest,
   AssistantTurnResponseData,
 } from "@adulthood/shared";
 import {
   confirmAssistantGrievance,
   processAssistantTurn,
+  synthesizeAssistantSpeech,
   transcribeAssistantAudio,
 } from "./assistant.service.js";
 
@@ -66,6 +69,26 @@ export async function assistantTranscribeHandler(
       req.user!
     );
     const payload: ApiSuccessResponse<AssistantTranscribeResponseData> = {
+      success: true,
+      data,
+    };
+    res.status(200).json(payload);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function assistantTtsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const data = await synthesizeAssistantSpeech(
+      req.body as AssistantTtsRequest,
+      req.user!
+    );
+    const payload: ApiSuccessResponse<AssistantTtsResponseData> = {
       success: true,
       data,
     };

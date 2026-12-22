@@ -15,9 +15,20 @@ import '../../core/widgets/common_widgets.dart';
 import '../assistant/voice_navigation_controller.dart';
 
 class EmergencyScreen extends ConsumerStatefulWidget {
-  const EmergencyScreen({super.key, this.embedded = false});
+  const EmergencyScreen({
+    super.key,
+    this.embedded = false,
+    this.autoOpenConfirm = false,
+    this.initialEmergencyType,
+    this.listenToVoice = true,
+    this.bottomPadding = 16,
+  });
 
   final bool embedded;
+  final bool autoOpenConfirm;
+  final String? initialEmergencyType;
+  final bool listenToVoice;
+  final double bottomPadding;
 
   @override
   ConsumerState<EmergencyScreen> createState() => _EmergencyScreenState();
@@ -34,6 +45,8 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
   String _emergencyType = 'medical_assistance';
   final _descCtrl = TextEditingController();
   final _manualAddressCtrl = TextEditingController();
+  final _descFocus = FocusNode();
+  final _addressFocus = FocusNode();
 
   double? _lat;
   double? _lng;
@@ -45,6 +58,18 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
   @override
   void initState() {
     super.initState();
+    final initType = widget.initialEmergencyType;
+    if (initType != null && AppConstants.emergencyTypeLabels.containsKey(initType)) {
+      _emergencyType = initType;
+    }
+    if (widget.autoOpenConfirm) {
+      _showConfirmPanel = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _captureLocation();
+        }
+      });
+    }
     _loadEmergencies();
     _socketSub = ref.read(socketServiceProvider).events.listen((event) {
       if (event.name.startsWith('emergency:')) {
@@ -58,6 +83,8 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
     _socketSub?.cancel();
     _descCtrl.dispose();
     _manualAddressCtrl.dispose();
+    _descFocus.dispose();
+    _addressFocus.dispose();
     super.dispose();
   }
 
@@ -144,6 +171,18 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
       _error = null;
       _success = null;
     });
+    if (widget.embedded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          Scrollable.ensureVisible(
+            context,
+            alignment: 0.05,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
     await _captureLocation();
   }
 
@@ -208,18 +247,45 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
   }
 
   void _handleVoiceCommand(VoiceUiCommand cmd) {
-    if (cmd.form != VoiceFormId.emergency) return;
+    if (!widget.listenToVoice || cmd.form != VoiceFormId.emergency) return;
     if (cmd.type == VoiceCommandType.openEmergencyConfirm) {
       if (!_showConfirmPanel) {
         _openSosConfirmation();
       }
-    } else if (cmd.type == VoiceCommandType.fillField &&
-        cmd.field == 'emergencyType') {
-      final val = cmd.value?.toString() ?? '';
-      if (AppConstants.emergencyTypeLabels.containsKey(val)) {
-        setState(() => _emergencyType = val);
-      }
+      return;
     }
+    if (cmd.type == VoiceCommandType.fillField) {
+      final val = cmd.value?.toString() ?? '';
+      if (cmd.field == 'emergencyType' &&
+          AppConstants.emergencyTypeLabels.containsKey(val)) {
+        setState(() => _emergencyType = val);
+      } else if (cmd.field == 'description') {
+        setState(() {
+          _showConfirmPanel = true;
+          _descCtrl.text = val;
+        });
+      } else if (cmd.field == 'addressLabel') {
+        setState(() {
+          _showConfirmPanel = true;
+          _manualAddressCtrl.text = val;
+        });
+      }
+      return;
+    }
+    if (cmd.type == VoiceCommandType.focusField) {
+      if (!_showConfirmPanel) {
+        setState(() => _showConfirmPanel = true);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (cmd.field == 'description') {
+          _descFocus.requestFocus();
+        } else if (cmd.field == 'addressLabel') {
+          _addressFocus.requestFocus();
+        }
+      });
+    }
+    // Safety guarantee: VoiceCommandType.submitForm is intentionally ignored for Emergency SOS.
   }
 
   Widget _buildContent() {
@@ -290,31 +356,44 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    key: ValueKey('sos-type-$_emergencyType'),
-                    initialValue: _emergencyType,
-                    decoration: const InputDecoration(
-                      labelText: 'Emergency Type',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(
+                      VoiceFormId.emergency,
+                      'emergencyType',
                     ),
-                    items: AppConstants.emergencyTypeLabels.entries
-                        .map(
-                          (e) => DropdownMenuItem(
-                            value: e.key,
-                            child: Text(e.value),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _emergencyType = v);
-                    },
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey('sos-type-$_emergencyType'),
+                      initialValue: _emergencyType,
+                      decoration: const InputDecoration(
+                        labelText: 'Emergency Type',
+                      ),
+                      items: AppConstants.emergencyTypeLabels.entries
+                          .map(
+                            (e) => DropdownMenuItem(
+                              value: e.key,
+                              child: Text(e.value),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => _emergencyType = v);
+                      },
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _descCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'What happened? (optional)',
-                      hintText: 'e.g., Feeling dizzy, need help walking',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(
+                      VoiceFormId.emergency,
+                      'description',
+                    ),
+                    child: TextField(
+                      controller: _descCtrl,
+                      focusNode: _descFocus,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'What happened? (optional)',
+                        hintText: 'e.g., Feeling dizzy, need help walking',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -347,11 +426,18 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: _manualAddressCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Address / Landmark (recommended)',
-                      hintText: 'House no., street, nearby landmark',
+                  VoiceHighlightBox(
+                    active: navState.isFieldHighlighted(
+                      VoiceFormId.emergency,
+                      'addressLabel',
+                    ),
+                    child: TextField(
+                      controller: _manualAddressCtrl,
+                      focusNode: _addressFocus,
+                      decoration: const InputDecoration(
+                        labelText: 'Address / Landmark (recommended)',
+                        hintText: 'House no., street, nearby landmark',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -477,7 +563,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen> {
       onRefresh: _loadEmergencies,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, widget.bottomPadding),
         child: _buildContent(),
       ),
     );

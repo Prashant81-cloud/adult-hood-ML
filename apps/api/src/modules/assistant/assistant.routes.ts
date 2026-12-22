@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   assistantConfirmRequestSchema,
   assistantTranscribeRequestSchema,
+  assistantTtsRequestSchema,
   assistantTurnRequestSchema,
 } from "@adulthood/shared";
 import { authenticate, authorizeRoles } from "../../middlewares/auth.js";
@@ -9,6 +10,7 @@ import { validateBody } from "../../middlewares/validate.js";
 import {
   assistantConfirmHandler,
   assistantTranscribeHandler,
+  assistantTtsHandler,
   assistantTurnHandler,
 } from "./assistant.controller.js";
 
@@ -32,6 +34,12 @@ assistantRouter.post(
   "/transcribe",
   validateBody(assistantTranscribeRequestSchema),
   assistantTranscribeHandler
+);
+
+assistantRouter.post(
+  "/tts",
+  validateBody(assistantTtsRequestSchema),
+  assistantTtsHandler
 );
 
 export default assistantRouter;

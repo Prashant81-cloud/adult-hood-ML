@@ -7,11 +7,15 @@ import 'core/theme/app_theme.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/change_password_screen.dart';
 import 'features/auth/login_screen.dart';
+import 'features/emergency/emergency_screen.dart';
 import 'features/identity/identity_profile_screen.dart';
+import 'features/onboarding/language_onboarding_controller.dart';
+import 'features/onboarding/language_onboarding_screen.dart';
 import 'features/shell/senior_shell.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final auth = ref.watch(authControllerProvider);
+  final onboarding = ref.watch(languageOnboardingProvider);
 
   return GoRouter(
     initialLocation: '/',
@@ -30,7 +34,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         return path == '/change-password' ? null : '/change-password';
       }
 
-      if (path == '/loading' || path == '/login' || path == '/change-password') {
+      if (!onboarding.isLoaded) {
+        return path == '/loading' ? null : '/loading';
+      }
+
+      if (!onboarding.isCompletedFor(auth.user!.id)) {
+        return path == '/language-onboarding' ? null : '/language-onboarding';
+      }
+
+      if (path == '/loading' ||
+          path == '/login' ||
+          path == '/change-password' ||
+          path == '/language-onboarding') {
         return '/';
       }
 
@@ -50,12 +65,30 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const ChangePasswordScreen(),
       ),
       GoRoute(
+        path: '/language-onboarding',
+        builder: (_, _) => const LanguageOnboardingScreen(),
+      ),
+      GoRoute(
         path: '/',
         builder: (_, _) => const SeniorShellScreen(),
       ),
       GoRoute(
         path: '/identity-profile',
         builder: (_, _) => const IdentityProfileScreen(),
+      ),
+      GoRoute(
+        path: '/emergency',
+        builder: (_, state) {
+          final autoConfirm = state.uri.queryParameters['confirm'] == '1';
+          final emergencyType = state.uri.queryParameters['type'];
+          return Scaffold(
+            appBar: AppBar(title: const Text('Emergency SOS')),
+            body: EmergencyScreen(
+              autoOpenConfirm: autoConfirm,
+              initialEmergencyType: emergencyType,
+            ),
+          );
+        },
       ),
     ],
   );

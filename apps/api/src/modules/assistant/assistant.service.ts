@@ -279,9 +279,11 @@ export async function synthesizeAssistantSpeech(
 
 export async function translateAssistantTexts(
   input: AssistantTranslateRequest,
-  seniorUser: PublicUser
+  user: PublicUser
 ): Promise<AssistantTranslateResponseData> {
-  await assertConsentPermitted(seniorUser.id, "ai_assistant_processing");
+  if (user.role === "senior") {
+    await assertConsentPermitted(user.id, "ai_assistant_processing");
+  }
 
   const result = await translateTexts(
     input.texts,

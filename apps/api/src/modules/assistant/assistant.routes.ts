@@ -18,7 +18,17 @@ import {
 
 const assistantRouter = Router();
 
-assistantRouter.use(authenticate, authorizeRoles("senior"));
+assistantRouter.use(authenticate);
+
+// UI translation is available to all authenticated portals (senior, admin, personnel, volunteer).
+assistantRouter.post(
+  "/translate",
+  validateBody(assistantTranslateRequestSchema),
+  assistantTranslateHandler
+);
+
+// Voice assistant endpoints remain senior-only.
+assistantRouter.use(authorizeRoles("senior"));
 
 assistantRouter.post(
   "/turn",
@@ -42,12 +52,6 @@ assistantRouter.post(
   "/tts",
   validateBody(assistantTtsRequestSchema),
   assistantTtsHandler
-);
-
-assistantRouter.post(
-  "/translate",
-  validateBody(assistantTranslateRequestSchema),
-  assistantTranslateHandler
 );
 
 export default assistantRouter;

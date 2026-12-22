@@ -141,7 +141,7 @@ export function SeniorLanguageProvider({
   children: React.ReactNode;
 }) {
   const { user } = useAuth();
-  const userId = user?.role === "senior" ? user.id : null;
+  const userId = user?.id ?? null;
 
   const savedSnapshot = React.useSyncExternalStore(
     subscribeStorage,
@@ -536,7 +536,8 @@ export function SeniorLanguageOnboarding() {
   }, [isPickerOpen, language]);
 
   const shouldShow =
-    user?.role === "senior" && (!hasCompletedOnboarding || isPickerOpen);
+    Boolean(user) &&
+    (isPickerOpen || (user?.role === "senior" && !hasCompletedOnboarding));
 
   if (!shouldShow) {
     return null;
@@ -560,7 +561,7 @@ export function SeniorLanguageOnboarding() {
   };
 
   const handleSkipOrClose = () => {
-    if (hasCompletedOnboarding) {
+    if (hasCompletedOnboarding || user?.role !== "senior") {
       closePicker();
     } else {
       selectLanguage(user?.preferredLanguage === "hi" ? "hi" : "en");
@@ -581,7 +582,7 @@ export function SeniorLanguageOnboarding() {
           <div className="flex items-center justify-between gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
               <Languages className="h-3.5 w-3.5" />
-              {hasCompletedOnboarding
+              {hasCompletedOnboarding || user?.role !== "senior"
                 ? "Switch App Language"
                 : "Welcome • First-Time Setup"}
             </span>
@@ -590,7 +591,7 @@ export function SeniorLanguageOnboarding() {
               onClick={handleSkipOrClose}
               className="rounded-full px-3 py-1 text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer"
             >
-              {hasCompletedOnboarding ? "Close" : "Skip"}
+              {hasCompletedOnboarding || user?.role !== "senior" ? "Close" : "Skip"}
             </button>
           </div>
 
@@ -601,8 +602,7 @@ export function SeniorLanguageOnboarding() {
             Choose your preferred language
           </h2>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            Select one language — the entire senior portal and voice assistant
-            will switch to that language.
+            Select one language — this portal will switch to that language.
           </p>
 
           <div className="relative mt-4">

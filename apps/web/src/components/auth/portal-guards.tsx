@@ -200,18 +200,16 @@ export function PortalShell({
               </span>
               {user.name}
             </span>
+            <SeniorLanguagePickerButton />
             {portalRole === "senior" ? (
-              <>
-                <SeniorLanguagePickerButton />
-                <Link
-                  href="/senior/identity-profile"
-                  className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-[0_2px_8px_rgba(92,64,38,0.04)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                >
-                  <IdCard className="h-4 w-4 text-primary" />
-                  <span className="hidden sm:inline">Digital ID &amp; Profile</span>
-                  <span className="sm:hidden">ID &amp; Profile</span>
-                </Link>
-              </>
+              <Link
+                href="/senior/identity-profile"
+                className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-[0_2px_8px_rgba(92,64,38,0.04)] transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                <IdCard className="h-4 w-4 text-primary" />
+                <span className="hidden sm:inline">Digital ID &amp; Profile</span>
+                <span className="sm:hidden">ID &amp; Profile</span>
+              </Link>
             ) : null}
             <NotificationBell />
             <Button
@@ -323,18 +321,10 @@ export function PortalShell({
         )}
       </main>
 
-      {portalRole === "senior" ? (
-        <>
-          <SeniorLanguageOnboarding />
-          <FloatingVoiceAssistant />
-        </>
-      ) : null}
+      <SeniorLanguageOnboarding />
+      {portalRole === "senior" ? <FloatingVoiceAssistant /> : null}
     </div>
   );
 
-  if (portalRole === "senior") {
-    return <SeniorLanguageProvider>{content}</SeniorLanguageProvider>;
-  }
-
-  return content;
+  return <SeniorLanguageProvider>{content}</SeniorLanguageProvider>;
 }

@@ -209,13 +209,28 @@ class WeeklyFlameStrip extends ConsumerWidget {
         final iso = DateFormat('yyyy-MM-dd').format(day);
         final isDone = historyDates.contains(iso);
         final isToday = iso == todayIso;
-        final label = DateFormat('E').format(day).substring(0, 2);
+        final fullWeekday = DateFormat('EEEE').format(day);
+        final lang = ref.read(activeLanguageProvider);
+        const hiDays = <int, String>{
+          1: 'सोम',
+          2: 'मंग',
+          3: 'बुध',
+          4: 'गुरु',
+          5: 'शुक्र',
+          6: 'शनि',
+          7: 'रवि',
+        };
+        final label = lang == 'en'
+            ? fullWeekday.substring(0, 2)
+            : (lang == 'hi'
+                ? (hiDays[day.weekday] ?? fullWeekday.substring(0, 2))
+                : t(fullWeekday).characters.take(3).toString());
 
         return Expanded(
           child: Column(
             children: [
               Text(
-                t(label),
+                label,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,

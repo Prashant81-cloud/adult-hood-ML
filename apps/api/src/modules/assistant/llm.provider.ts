@@ -11,6 +11,7 @@ import {
   type IndianLanguageCode,
 } from "@adulthood/shared";
 import { env } from "../../config/env.js";
+import { AppError } from "../../utils/errors.js";
 
 export const structuredLlmOutputSchema = z.object({
   intent: z.enum(ASSISTANT_INTENTS),
@@ -223,14 +224,40 @@ Rules:
 4. If the audio is mainly Hinglish (Hindi + English words mixed), return "language": "hi".
 5. If the audio is silent or unintelligible, return { "transcript": "", "language": "en", "englishMeaning": "" }.`;
 
+function normalizeDetectedLanguage(
+  raw: unknown,
+  fallback: IndianLanguageCode
+): IndianLanguageCode {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return fallback;
+  if (cleaned === "hinglish" || cleaned === "hi-en") return "hi";
+  const base = cleaned.split(/[-_]/)[0] ?? cleaned;
+  if ((INDIAN_LANGUAGE_CODES as readonly string[]).includes(cleaned)) {
+    return cleaned as IndianLanguageCode;
+  }
+  if ((INDIAN_LANGUAGE_CODES as readonly string[]).includes(base)) {
+    return base as IndianLanguageCode;
+  }
+  return fallback;
+}
+
 export async function transcribeAudioWithGemini(
   input: TranscribeAudioInput
 ): Promise<TranscribeAudioResult> {
   if (!env.LLM_API_KEY || env.LLM_PROVIDER === "openai" || env.LLM_PROVIDER === "fallback") {
-    throw new Error("Gemini API key is not configured for audio transcription");
+    throw new AppError(
+      503,
+      "Voice transcription is not configured on the server yet.",
+      "TRANSCRIBE_NOT_CONFIGURED"
+    );
   }
   if (env.LLM_PROVIDER === "auto" && env.LLM_API_KEY.startsWith("sk-")) {
-    throw new Error("Audio transcription requires a Gemini API key");
+    throw new AppError(
+      503,
+      "Audio transcription requires a Gemini API key on the server.",
+      "TRANSCRIBE_NOT_CONFIGURED"
+    );
   }
 
   const model = env.LLM_MODEL ?? "gemini-3.1-flash-lite";
@@ -249,37 +276,63 @@ export async function transcribeAudioWithGemini(
       ? "audio/mp4"
       : input.mimeType.split(";")[0]?.trim() || "audio/webm";
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(15000),
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: TRANSCRIBE_SYSTEM_PROMPT }] },
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: `Preferred language hint: ${input.preferredLanguage ?? "auto"}. Transcribe this audio accurately.`,
-            },
-            {
-              inlineData: {
-                mimeType: normalizedMime,
-                data: rawBase64,
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: TRANSCRIBE_SYSTEM_PROMPT }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Preferred language hint: ${input.preferredLanguage ?? "auto"}. Transcribe this audio accurately.`,
               },
-            },
-          ],
+              {
+                inlineData: {
+                  mimeType: normalizedMime,
+                  data: rawBase64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.0,
+          responseMimeType: "application/json",
         },
-      ],
-      generationConfig: {
-        temperature: 0.0,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
+      }),
+    });
+  } catch (err) {
+    console.error("transcribeAudioWithGemini network error:", err instanceof Error ? err.message : err);
+    throw new AppError(
+      504,
+      "Voice transcription timed out. Please try again or type your message.",
+      "TRANSCRIBE_TIMEOUT"
+    );
+  }
 
   if (!response.ok) {
-    throw new Error(`Gemini audio transcription failed with status ${response.status}`);
+    let reason = `HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as {
+        error?: { message?: string };
+      };
+      if (errBody.error?.message) {
+        reason = `HTTP ${response.status}: ${errBody.error.message.slice(0, 140)}`;
+      }
+    } catch {
+      // Ignore error body parse failure
+    }
+    console.error("transcribeAudioWithGemini upstream error:", reason);
+    throw new AppError(
+      502,
+      `Voice transcription failed (${response.status}). Please try again or type below.`,
+      "TRANSCRIBE_UPSTREAM_ERROR"
+    );
   }
 
   const data = (await response.json()) as {
@@ -289,7 +342,11 @@ export async function transcribeAudioWithGemini(
   };
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) {
-    throw new Error("Gemini returned empty transcription");
+    throw new AppError(
+      502,
+      "Could not hear clear speech. Please try again or type below.",
+      "TRANSCRIBE_EMPTY"
+    );
   }
 
   const cleaned = text
@@ -297,18 +354,39 @@ export async function transcribeAudioWithGemini(
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/i, "");
-  const parsed = z
-    .object({
-      transcript: z.string().trim().max(2000),
-      language: z.enum(INDIAN_LANGUAGE_CODES).default(input.preferredLanguage ?? "en"),
-      englishMeaning: z.string().trim().max(2000).optional(),
-    })
-    .parse(JSON.parse(cleaned));
+
+  let parsedObj: Record<string, unknown> = {};
+  try {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    const jsonSlice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+    parsedObj = JSON.parse(jsonSlice) as Record<string, unknown>;
+  } catch {
+    // If Gemini returned plain text instead of JSON, treat it directly as the transcript.
+    return {
+      transcript: cleaned.slice(0, 2000),
+      language: input.preferredLanguage ?? "en",
+      englishMeaning: cleaned.slice(0, 2000),
+    };
+  }
+
+  const transcript =
+    typeof parsedObj.transcript === "string"
+      ? parsedObj.transcript.trim().slice(0, 2000)
+      : "";
+  const language = normalizeDetectedLanguage(
+    parsedObj.language,
+    input.preferredLanguage ?? "en"
+  );
+  const englishMeaning =
+    typeof parsedObj.englishMeaning === "string" && parsedObj.englishMeaning.trim().length > 0
+      ? parsedObj.englishMeaning.trim().slice(0, 2000)
+      : transcript;
 
   return {
-    transcript: parsed.transcript,
-    language: parsed.language,
-    englishMeaning: parsed.englishMeaning || parsed.transcript,
+    transcript,
+    language,
+    englishMeaning,
   };
 }
 

@@ -266,9 +266,22 @@ class ApiClient {
         code: 'NETWORK_ERROR',
       );
     }
+    final status = e.response?.statusCode ?? 500;
+    final raw = e.response?.data;
+    final map = raw is Map<String, dynamic>
+        ? raw
+        : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{});
+    final serverMessage = map['message']?.toString().trim();
+    final serverCode = map['code']?.toString();
+
     return ApiException(
-      statusCode: e.response?.statusCode ?? 500,
-      message: e.message ?? 'Unexpected network error',
+      statusCode: status,
+      message: (serverMessage != null && serverMessage.isNotEmpty)
+          ? serverMessage
+          : (status >= 500
+              ? 'The server ran into a temporary issue. Please try again in a moment.'
+              : 'Could not complete request. Please try again.'),
+      code: serverCode,
     );
   }
 }
